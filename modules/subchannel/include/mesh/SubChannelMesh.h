@@ -36,6 +36,14 @@ public:
   virtual unsigned int getZIndex(const Point & point) const;
 
   /**
+   * Get the axial cell containing height z and the linear interpolation weight within it.
+   * Heights outside the mesh are clamped to the inlet or outlet. Valid on every processor.
+   * @return pair of the cell index iz and the weight w in [0, 1], such that a nodal value at z is
+   * (1 - w) * v(iz) + w * v(iz + 1)
+   */
+  std::pair<unsigned int, Real> getAxialInterpolation(Real z) const;
+
+  /**
    * Get axial cell location and value of loss coefficient
    */
   virtual const std::vector<std::vector<Real>> & getKGrid() const { return _k_grid; }
@@ -135,6 +143,17 @@ public:
    * Return a vector of pin indices for a given channel index
    */
   virtual const std::vector<unsigned int> & getChannelPins(unsigned int i_chan) const = 0;
+
+  /**
+   * Return the undeformed distance between the centers of the two subchannels of a gap
+   */
+  Real getGapCenterDistance(unsigned int i_gap) const { return _gap_center_distance[i_gap]; }
+
+  /**
+   * Compute the distance between the centers of the two subchannels of each gap from the
+   * subchannel positions
+   */
+  void computeGapCenterDistances();
 
   /**
    * Return the undeformed pitch between 2 subchannels
@@ -278,6 +297,9 @@ protected:
 
   /// number of axial cells
   unsigned int _n_cells;
+
+  /// Undeformed distance between the centers of the two subchannels of each gap
+  std::vector<Real> _gap_center_distance;
 
 public:
   /// x,y coordinates of the subchannel centroids

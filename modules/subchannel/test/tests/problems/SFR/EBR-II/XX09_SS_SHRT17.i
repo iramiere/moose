@@ -55,28 +55,30 @@ unheated_length_exit = '${fparse 26.9*scale_factor}'
   compute_density = true
   compute_viscosity = true
   compute_power = true
-  P_tol = 1.0e-4
-  T_tol = 1.0e-5
+  # Tight enough that the outer iteration reaches the converged solution: tightening to 1e-8
+  # moves the result by 3e-6, while the previous 1e-4 stopped 8e-5 away from it
+  P_tol = 1.0e-6
+  T_tol = 1.0e-6
   implicit = true
   segregated = false
   interpolation_scheme = 'upwind'
   verbose_subchannel = true
   pin_HTC_closure = 'gnielinski'
-  friction_closure = 'cheng'
+  friction_closure = 'Chen'
   full_output = true
-  mixing_closure = 'cheng_todreas'
+  mixing_closure = 'Chen_Todreas'
 
 []
 
 [SCMClosures]
-  [cheng]
-    type = SCMFrictionUpgradedChengTodreas
+  [Chen]
+    type = SCMFrictionChenTodreas
   []
   [gnielinski]
     type = SCMHTCGnielinski
   []
-  [cheng_todreas]
-    type = SCMMixingChengTodreas
+  [Chen_Todreas]
+    type = SCMMixingChenTodreas
     CT = 2.6
   []
 []
@@ -243,6 +245,19 @@ unheated_length_exit = '${fparse 26.9*scale_factor}'
     index = 107
     execute_on = 'TIMESTEP_END'
     height = 0.322
+  []
+  ### Energy conservation: the pin heat rate must match the enthalpy flow rate rise plus the heat
+  ### that axial conduction carries out of the inlet. This assembly has no duct mesh, so the pins
+  ### are the only heat source, and it is heated from the inlet node, so the inlet conduction is
+  ### not negligible. See the energy balance section of the SCM theory manual.
+  [power_enthalpy_balance]
+    type = SCMTHPowerPostprocessor
+  []
+  [power_pins]
+    type = SCMPinPowerPostprocessor
+  []
+  [power_inlet_conduction]
+    type = SCMInletConductionHeatRatePostprocessor
   []
 []
 

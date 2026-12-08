@@ -80,6 +80,10 @@ WCNSLinearFVTurbulencePhysics::WCNSLinearFVTurbulencePhysics(const InputParamete
 {
   addRequiredPhysicsTask("add_interpolation_method_physics");
 
+  if (_porous_medium_treatment && _turbulence_model != "none")
+    _flow_equations_physics->paramError(
+        "porous_medium_treatment",
+        "The porous medium treatment is not implemented for the linear turbulence physics");
   if (_turbulence_model != "k-epsilon")
     errorDependentParameter("turbulence_handling", "k-epsilon", {"use_nonorthogonal_correction"});
   if (_turbulence_model == "mixing-length")
@@ -133,10 +137,8 @@ WCNSLinearFVTurbulencePhysics::addSolverVariables()
       std::string variable_type = "MooseLinearVariableFVReal";
 
       auto params = getFactory().getValidParams(variable_type);
-      assignBlocks(params, _blocks);
-      params.set<SolverSystemName>("solver_sys") = getSolverSystem(_tke_name);
 
-      getProblem().addVariable(variable_type, _tke_name, params);
+      addSharedSolverVariable(variable_type, _tke_name, params);
     }
     else
       paramError("turbulence_kinetic_energy_variable",
@@ -151,10 +153,8 @@ WCNSLinearFVTurbulencePhysics::addSolverVariables()
       std::string variable_type = "MooseLinearVariableFVReal";
 
       auto params = getFactory().getValidParams(variable_type);
-      assignBlocks(params, _blocks);
-      params.set<SolverSystemName>("solver_sys") = getSolverSystem(_tked_name);
 
-      getProblem().addVariable(variable_type, _tked_name, params);
+      addSharedSolverVariable(variable_type, _tked_name, params);
     }
     else
       paramError("turbulence_kinetic_energy_dissipation_variable",
@@ -188,7 +188,7 @@ WCNSLinearFVTurbulencePhysics::addFVKernels()
 void
 WCNSLinearFVTurbulencePhysics::addKEpsilonTimeDerivatives()
 {
-  const std::string kernel_type = "LinearFVTimeDerivative";
+  const std::string kernel_type = "LinearFVTurbulentTimeDerivative";
   InputParameters params = getFactory().getValidParams(kernel_type);
   assignBlocks(params, _blocks);
 
@@ -197,6 +197,7 @@ WCNSLinearFVTurbulencePhysics::addKEpsilonTimeDerivatives()
   if (shouldCreateTimeDerivative(_tke_name, _blocks, /*error if already defined*/ false))
     getProblem().addLinearFVKernel(kernel_type, prefix() + "tke_time", params);
   params.set<LinearVariableName>("variable") = _tked_name;
+  params.set<std::vector<BoundaryName>>("walls") = _turbulence_walls;
   if (shouldCreateTimeDerivative(_tked_name, _blocks, /*error if already defined*/ false))
     getProblem().addLinearFVKernel(kernel_type, prefix() + "tked_time", params);
 }

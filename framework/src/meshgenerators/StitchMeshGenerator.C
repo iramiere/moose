@@ -15,6 +15,8 @@
 
 #include "libmesh/unstructured_mesh.h"
 
+#include <utility>
+
 registerMooseObjectRenamed("MooseApp",
                            StitchedMeshGenerator,
                            "06/30/2026 24:00",
@@ -38,6 +40,8 @@ StitchMeshGenerator::validParams()
       "subdomain_remapping",
       true,
       "Treat input subdomain names as primary, preserving them and remapping IDs as needed");
+  params.addParam<bool>(
+      "verbose_remapping", false, "Whether mesh subdomain remapping should have verbose output.");
   params.addParam<bool>(
       "verbose_stitching", false, "Whether mesh stitching should have verbose output.");
   params.addParam<bool>(
@@ -80,6 +84,9 @@ StitchMeshGenerator::StitchMeshGenerator(const InputParameters & parameters)
 std::unique_ptr<MeshBase>
 StitchMeshGenerator::generate()
 {
+  // Parameters
+  const auto verbose_remapping = getParam<bool>("verbose_remapping");
+
   // We put the first mesh in a local pointer
   std::unique_ptr<UnstructuredMesh> mesh = dynamic_pointer_cast<UnstructuredMesh>(*_mesh_ptrs[0]);
   if (!mesh) // This should never happen until libMesh implements on-the-fly-Elem mesh types
@@ -181,6 +188,21 @@ StitchMeshGenerator::generate()
       }
     }
 
+    // Remap subdomains in MOOSE to tune the behavior to what we need
+    // TODO: avoid a number of global operations in subdomain ID gathering from the meshes
+    // for performance.
+    if (getParam<bool>("subdomain_remapping"))
+    {
+      const auto id_remapping =
+          MooseMeshUtils::remapSecondarySubdomainIDsForStitching(*mesh, *meshes[i]);
+
+      if (verbose_remapping)
+        for (const auto & [old_id, new_id] : id_remapping)
+          _console << "Remapping in input mesh " << _input_names[i + 1] << " subdomain "
+                   << std::as_const(*mesh).subdomain_name(new_id) << " (" << old_id << ") to ID "
+                   << new_id << std::endl;
+    }
+
     mesh->stitch_meshes(*meshes[i],
                         first,
                         second,
@@ -192,7 +214,13 @@ StitchMeshGenerator::generate()
                         getParam<bool>("enforce_all_nodes_match_on_boundaries"),
                         /*merge_boundary_nodes_all_or_nothing=*/
                         getParam<bool>("merge_boundary_nodes_all_or_nothing"),
-                        getParam<bool>("subdomain_remapping"));
+                        false /* subdomain remapping done by MOOSE*/);
+
+    // Make sure subdomain names made it across
+    // Overlaps should have been removed already
+    if (getParam<bool>("subdomain_remapping"))
+      for (const auto & [block_id, block_name] : meshes[i]->get_subdomain_name_map())
+        mesh->set_subdomain_name_map().insert(std::make_pair(block_id, block_name));
 
     if (_merge_boundaries_with_same_name)
       MooseMeshUtils::mergeBoundaryIDsWithSameName(*mesh);

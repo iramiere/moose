@@ -192,6 +192,8 @@
     type = 'RunException'
     input = reconstructed-gradient-partial-blocks.i
     cli_args = "Variables/pressure/gradient_method=reconstructed "
+               "Variables/vel_x/block='0 1' "
+               "Variables/vel_y/block='0 1' "
                "LinearFVKernels/u_advection_stress/block='0 1' "
                "LinearFVKernels/v_advection_stress/block='0 1' "
                "LinearFVKernels/u_pressure_left/block=0 "
@@ -212,8 +214,6 @@
     type = 'RunException'
     input = reconstructed-gradient-partial-blocks.i
     cli_args = "Variables/pressure/block='0 1' Variables/pressure/gradient_method=reconstructed "
-               "LinearFVKernels/u_advection_stress/block='0 1' "
-               "LinearFVKernels/v_advection_stress/block='0 1' "
                "LinearFVKernels/u_pressure_left/block=0 "
                "LinearFVKernels/u_pressure_right/block=1 "
                "LinearFVKernels/v_pressure_left/block=0 "
@@ -227,6 +227,18 @@
     max_threads = 1 # see libmesh issue #3808
     design = 'FVReconstructedPressureGradient.md SIMPLE.md'
     issues = '#32995'
+  []
+  [momentum-flux-block-mismatch]
+    type = 'RunException'
+    input = momentum-pressure-block-restricted.i
+    cli_args = "LinearFVKernels/u_advection_stress/block='0 1'"
+    expect_err = "Must match the block restriction of variable 'vel_x'"
+    requirement = "The system shall reject a momentum flux kernel block-restricted to fewer "
+                  "blocks than its velocity variable."
+    recover = false # we don't support recovery for SIMPLE yet
+    max_threads = 1 # see libmesh issue #3808
+    design = 'LinearWCNSFVMomentumFlux.md'
+    issues = '#31995'
   []
   [momentum-pressure-overlap-on-rc-block]
     type = 'RunException'
@@ -408,6 +420,9 @@
     cli_args = "pressure_gradient_method=reconstructed Outputs/file_base=2d-boussinesq-transient-reconstructed-pimple_out"
     override_columns = 'vel_y'
     override_rel_err = '5.5e-6'
+    # vel_y is a transverse velocity near zero (|vel_y| < 2e-6), so iteration-path roundoff gives
+    # large relative diffs; 1e-11 matches the absolute solver tolerances in the input.
+    override_abs_err = '1e-11'
     # Recovery changes a 1.1e-9 transverse velocity by less than 1e-13 through operation ordering.
     override_abs_zero = '2e-9'
     requirement = "The system shall be able to solve the transient Navier-Stokes equations with coupled fluid energy equations in a 2D channel using the Boussinesq approximation for buoyancy with the PIMPLE algorithm and reconstructed pressure gradients using the linear finite volume system."
@@ -448,6 +463,10 @@
     input = 2d-boussinesq-transient.i
     csvdiff = 2d-boussinesq-transient-reconstructed-piso2_out_line_sample_0007.csv
     cli_args = "pressure_gradient_method=reconstructed Executioner/num_piso_iterations=1 Outputs/file_base=2d-boussinesq-transient-reconstructed-piso2_out"
+    override_columns = 'vel_y'
+    # vel_y is a transverse velocity near zero (|vel_y| < 2e-6), so iteration-path roundoff gives
+    # large relative diffs; 1e-11 matches the absolute solver tolerances in the input.
+    override_abs_err = '1e-11'
     requirement = "The system shall be able to solve the transient Navier-Stokes equations with coupled fluid energy equations in a 2D channel using the Boussinesq approximation for buoyancy with the PISO algorithm using two pressure correctors and reconstructed pressure gradients, each corrector consuming the face mass flux from its own pressure solution."
     max_threads = 1 # see libmesh issue #3808
     design = 'PIMPLE.md LinearFVEnergyAdvection.md LinearFVMomentumBoussinesq.md'
@@ -458,6 +477,10 @@
     input = 2d-boussinesq-transient.i
     csvdiff = 2d-boussinesq-transient-reconstructed-piso3_out_line_sample_0007.csv
     cli_args = "pressure_gradient_method=reconstructed Executioner/num_piso_iterations=2 Outputs/file_base=2d-boussinesq-transient-reconstructed-piso3_out"
+    override_columns = 'vel_y'
+    # vel_y is a transverse velocity near zero (|vel_y| < 2e-6), so iteration-path roundoff gives
+    # large relative diffs; 1e-11 matches the absolute solver tolerances in the input.
+    override_abs_err = '1e-11'
     requirement = "The system shall be able to solve the transient Navier-Stokes equations with coupled fluid energy equations in a 2D channel using the Boussinesq approximation for buoyancy with the PISO algorithm using three pressure correctors and reconstructed pressure gradients without introducing oscillatory or divergent behavior relative to fewer correctors."
     max_threads = 1 # see libmesh issue #3808
     design = 'PIMPLE.md LinearFVEnergyAdvection.md LinearFVMomentumBoussinesq.md'

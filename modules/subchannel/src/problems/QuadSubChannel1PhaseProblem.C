@@ -43,9 +43,9 @@ QuadSubChannel1PhaseProblem::initializeSolution()
     auto z_blockage = _subchannel_mesh.getZBlockage();
     auto index_blockage = _subchannel_mesh.getIndexBlockage();
     auto reduction_blockage = _subchannel_mesh.getReductionBlockage();
-    for (unsigned int iz = 0; iz < _n_cells + 1; iz++)
+    for (const auto iz : make_range(_n_cells + 1))
     {
-      for (unsigned int i_ch = 0; i_ch < _n_channels; i_ch++)
+      for (const auto i_ch : make_range(_n_channels))
       {
         auto * node = _subchannel_mesh.getChannelNode(i_ch, iz);
         auto subch_type = _subchannel_mesh.getSubchannelType(i_ch);
@@ -139,9 +139,9 @@ QuadSubChannel1PhaseProblem::initializeSolution()
       }
     }
     /// update map of gap between pins (gij) based on: Dpin, displacement
-    for (unsigned int iz = 0; iz < _n_cells + 1; iz++)
+    for (const auto iz : make_range(_n_cells + 1))
     {
-      for (unsigned int i_gap = 0; i_gap < _n_gaps; i_gap++)
+      for (const auto i_gap : make_range(_n_gaps))
       {
         auto gap_pins = _subchannel_mesh.getGapPins(i_gap);
         auto pin_1 = gap_pins.first;
@@ -178,9 +178,9 @@ QuadSubChannel1PhaseProblem::initializeSolution()
     }
   }
 
-  for (unsigned int iz = 1; iz < _n_cells + 1; iz++)
+  for (const auto iz : make_range(1u, _n_cells + 1))
   {
-    for (unsigned int i_ch = 0; i_ch < _n_channels; i_ch++)
+    for (const auto i_ch : make_range(_n_channels))
     {
       auto * node_out = _subchannel_mesh.getChannelNode(i_ch, iz);
       auto * node_in = _subchannel_mesh.getChannelNode(i_ch, iz - 1);
@@ -240,13 +240,13 @@ QuadSubChannel1PhaseProblem::getSubChannelPeripheralDuctWidth(unsigned int i_ch)
 }
 
 void
-QuadSubChannel1PhaseProblem::computeh(int iblock)
+QuadSubChannel1PhaseProblem::solveh(int iblock)
 {
   unsigned int last_node = (iblock + 1) * _block_size;
   unsigned int first_node = iblock * _block_size + 1;
   if (iblock == 0)
   {
-    for (unsigned int i_ch = 0; i_ch < _n_channels; i_ch++)
+    for (const auto i_ch : make_range(_n_channels))
     {
       auto * node = _subchannel_mesh.getChannelNode(i_ch, 0);
       auto h_out = _fp->h_from_p_T((*_P_soln)(node) + _P_out, (*_T_soln)(node));
@@ -261,10 +261,10 @@ QuadSubChannel1PhaseProblem::computeh(int iblock)
 
   if (!_implicit_bool)
   {
-    for (unsigned int iz = first_node; iz < last_node + 1; iz++)
+    for (const auto iz : make_range(first_node, last_node + 1))
     {
       auto dz = _z_grid[iz] - _z_grid[iz - 1];
-      for (unsigned int i_ch = 0; i_ch < _n_channels; i_ch++)
+      for (const auto i_ch : make_range(_n_channels))
       {
         auto * node_in = _subchannel_mesh.getChannelNode(i_ch, iz - 1);
         auto * node_out = _subchannel_mesh.getChannelNode(i_ch, iz);
@@ -324,11 +324,11 @@ QuadSubChannel1PhaseProblem::computeh(int iblock)
     LibmeshPetscCall(VecZeroEntries(_hc_added_heat_rhs));
     LibmeshPetscCall(MatZeroEntries(_hc_sys_h_mat));
     LibmeshPetscCall(VecZeroEntries(_hc_sys_h_rhs));
-    for (unsigned int iz = first_node; iz < last_node + 1; iz++)
+    for (const auto iz : make_range(first_node, last_node + 1))
     {
       auto dz = _z_grid[iz] - _z_grid[iz - 1];
       auto iz_ind = iz - first_node;
-      for (unsigned int i_ch = 0; i_ch < _n_channels; i_ch++)
+      for (const auto i_ch : make_range(_n_channels))
       {
         auto * node_in = _subchannel_mesh.getChannelNode(i_ch, iz - 1);
         auto * node_out = _subchannel_mesh.getChannelNode(i_ch, iz);
@@ -338,7 +338,26 @@ QuadSubChannel1PhaseProblem::computeh(int iblock)
         auto volume = dz * S_interp;
 
         // interpolation weight coefficient
-        auto alpha = computeInterpolationCoefficients(0.5);
+        PetscScalar Pe = 0.5;
+        if (_interpolation_scheme == 3)
+        {
+          // Compute the cell Peclet number
+          auto w_perim_in = (*_w_perim_soln)(node_in);
+          auto w_perim_out = (*_w_perim_soln)(node_out);
+          auto w_perim_interp = this->computeInterpolatedValue(w_perim_out, w_perim_in, 0.5);
+          auto K_in = _fp->k_from_p_T((*_P_soln)(node_in) + _P_out, (*_T_soln)(node_in));
+          auto K_out = _fp->k_from_p_T((*_P_soln)(node_out) + _P_out, (*_T_soln)(node_out));
+          auto K = this->computeInterpolatedValue(K_out, K_in, 0.5);
+          auto cp_in = _fp->cp_from_p_T((*_P_soln)(node_in) + _P_out, (*_T_soln)(node_in));
+          auto cp_out = _fp->cp_from_p_T((*_P_soln)(node_out) + _P_out, (*_T_soln)(node_out));
+          auto cp = this->computeInterpolatedValue(cp_out, cp_in, 0.5);
+          auto mdot_loc =
+              this->computeInterpolatedValue((*_mdot_soln)(node_out), (*_mdot_soln)(node_in), 0.5);
+          // hydraulic diameter in the i direction
+          auto Dh_i = 4.0 * S_interp / w_perim_interp;
+          Pe = mdot_loc * Dh_i * cp / (K * S_interp) * (mdot_loc / std::abs(mdot_loc));
+        }
+        auto alpha = computeInterpolationCoefficients(Pe);
 
         // Keep temporal storage independent of the spatial interpolation scheme. Applying the
         // upwind coefficient to this term puts the storage on the upstream node and makes the
@@ -518,30 +537,10 @@ QuadSubChannel1PhaseProblem::computeh(int iblock)
     LibmeshPetscCall(MatAssemblyBegin(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
     LibmeshPetscCall(MatAssemblyEnd(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
     // Matrix
-#if !PETSC_VERSION_LESS_THAN(3, 15, 0)
-    LibmeshPetscCall(MatAXPY(_hc_sys_h_mat, 1.0, _hc_time_derivative_mat, UNKNOWN_NONZERO_PATTERN));
-    LibmeshPetscCall(MatAssemblyBegin(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(MatAssemblyEnd(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(
-        MatAXPY(_hc_sys_h_mat, 1.0, _hc_advective_derivative_mat, UNKNOWN_NONZERO_PATTERN));
-    LibmeshPetscCall(MatAssemblyBegin(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(MatAssemblyEnd(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(
-        MatAXPY(_hc_sys_h_mat, 1.0, _hc_cross_derivative_mat, UNKNOWN_NONZERO_PATTERN));
-#else
-    LibmeshPetscCall(
-        MatAXPY(_hc_sys_h_mat, 1.0, _hc_time_derivative_mat, DIFFERENT_NONZERO_PATTERN));
-    LibmeshPetscCall(MatAssemblyBegin(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(MatAssemblyEnd(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(
-        MatAXPY(_hc_sys_h_mat, 1.0, _hc_advective_derivative_mat, DIFFERENT_NONZERO_PATTERN));
-    LibmeshPetscCall(MatAssemblyBegin(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(MatAssemblyEnd(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(
-        MatAXPY(_hc_sys_h_mat, 1.0, _hc_cross_derivative_mat, DIFFERENT_NONZERO_PATTERN));
-#endif
-    LibmeshPetscCall(MatAssemblyBegin(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
-    LibmeshPetscCall(MatAssemblyEnd(_hc_sys_h_mat, MAT_FINAL_ASSEMBLY));
+    LibmeshPetscCall(addTermMatrices(
+        _hc_sys_h_mat,
+        {_hc_time_derivative_mat, _hc_advective_derivative_mat, _hc_cross_derivative_mat},
+        _hc_sys_h_pattern_set));
     if (_verbose_subchannel)
       _console << "Block: " << iblock << " - Enthalpy conservation matrix assembled" << std::endl;
     // RHS

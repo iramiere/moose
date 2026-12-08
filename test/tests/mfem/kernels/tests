@@ -76,6 +76,53 @@
       detail = 'and p-refinement.'
     []
   []
+  [MFEML2ZZDefaultFluxSpaces]
+    design = 'MFEML2ZienkiewiczZhuIndicator.md'
+    issues = '#34195'
+    requirement = 'The system shall refine an MFEM mesh with the L2 Zienkiewicz-Zhu indicator using '
+                  'default flux spaces compatible with'
+    [elasticity]
+      type = CSVDiff
+      input = elasticity_amr.i
+      csvdiff = 'OutputData/ElasticityAMR.csv'
+      capabilities = 'mfem'
+      compute_devices = 'cpu cuda'
+      recover = false
+      max_parallel = 7 # mfem/mfem#5797
+      detail = 'the stress of a linear elasticity kernel in 3D,'
+    []
+    [curlcurl]
+      type = CSVDiff
+      input = curlcurl_amr.i
+      csvdiff = 'OutputData/CurlCurlAMR.csv'
+      capabilities = 'mfem'
+      compute_devices = 'cpu cuda'
+      recover = false
+      detail = 'the curl of a curl-curl kernel in 2D,'
+    []
+    [curlcurl_3d]
+      type = CSVDiff
+      input = curlcurl.i
+      cli_args = 'Mesh/nonconforming=true '
+                 'Adaptivity/Indicators/l2zz/type=MFEML2ZienkiewiczZhuIndicator '
+                 'Adaptivity/Indicators/l2zz/variable=e_field '
+                 'Adaptivity/Indicators/l2zz/kernel=curlcurl '
+                 'Adaptivity/Markers/ref/type=MFEMRefinementMarker '
+                 'Adaptivity/Markers/ref/indicator=l2zz '
+                 'Adaptivity/Markers/ref/threshold=0.7 '
+                 'Adaptivity/Markers/ref/max_h_level=1 '
+                 'VectorPostprocessors/active="" '
+                 'Postprocessors/l2_error/type=MFEMVectorL2Error '
+                 'Postprocessors/l2_error/variable=e_field '
+                 'Postprocessors/l2_error/function=exact_e_field '
+                 'Outputs/CSV/file_base=OutputData/CurlCurl3DAMR'
+      csvdiff = 'OutputData/CurlCurl3DAMR.csv'
+      capabilities = 'mfem'
+      compute_devices = 'cpu cuda'
+      recover = false
+      detail = 'and the curl of a curl-curl kernel in 3D.'
+    []
+  []
   [MFEMDiffusionPartial]
     type = CSVDiff
     input = diffusion.i
@@ -100,7 +147,6 @@
     requirement = 'The system shall have the ability to solve a diffusion problem with matrix-free assembly using MFEM.'
     capabilities = 'mfem'
     recover = false
-    min_slots = 2
   []
   [MFEMDiffusionPartialMultiGPUAwareMPI]
     type = CSVDiff
@@ -214,7 +260,6 @@
     valgrind = none
     recover = false
     restep = false
-    min_slots = 2
   []
   [MFEMHeatTransfer]
     type = CSVDiff
@@ -263,7 +308,6 @@
     capabilities = 'mfem'
     compute_devices = 'cpu cuda'
     recover = false
-    min_slots = 2
   []
   [MFEMLinearElasticityRigidBodyModesAMG]
     type = CSVDiff
@@ -372,5 +416,125 @@
     capabilities = 'mfem'
     compute_devices = 'cpu cuda'
     recover = false
+  []
+  [MFEMRejectsUnknownRestriction]
+    design = 'MFEMBlockRestrictable.md MFEMBoundaryRestrictable.md'
+    issues = '#34198'
+    requirement = 'The system shall report an input error when an MFEM object is restricted to a '
+                  'block or boundary that the mesh does not have, given by'
+    [block_name]
+      type = RunException
+      input = diffusion.i
+      cli_args = 'Kernels/diff/block=nonexistent'
+      expect_err = "Kernels/diff/block: the mesh has no block named 'nonexistent'"
+      capabilities = 'mfem'
+      detail = 'a block name,'
+    []
+    [block_id]
+      type = RunException
+      input = diffusion.i
+      cli_args = 'Kernels/diff/block=7'
+      expect_err = "Kernels/diff/block: the mesh has no block with ID 7"
+      capabilities = 'mfem'
+      detail = 'a block ID,'
+    []
+    [boundary_name]
+      type = RunException
+      input = diffusion.i
+      cli_args = 'BCs/bottom/boundary=nonexistent'
+      expect_err = "BCs/bottom/boundary: the mesh has no boundary named 'nonexistent'"
+      capabilities = 'mfem'
+      detail = 'a boundary name,'
+    []
+    [boundary_id]
+      type = RunException
+      input = diffusion.i
+      cli_args = 'BCs/bottom/boundary=7'
+      expect_err = "BCs/bottom/boundary: the mesh has no boundary with ID 7"
+      capabilities = 'mfem'
+      detail = 'or a boundary ID.'
+    []
+  []
+  [MFEMElasticityEigenproblem]
+    type = CSVDiff
+    input = elasticity_eigenproblem.i
+    csvdiff = 'OutputData/ElasticityEigenproblem_eigenvalues_0001.csv'
+    requirement = 'The system shall have the ability to solve a linear elasticity eigenproblem on a vector H1 space with Dirichlet BCs using MFEM.'
+    design = 'MFEMEigenproblem.md'
+    issues = '#34193'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+  []
+  [MFEMElasticityEigenproblemMatrixRHS]
+    type = CSVDiff
+    input = elasticity_eigenproblem.i
+    cli_args = "Problem/rhs_matrix_coefficient='1 0 0;0 1 0;0 0 1'"
+    csvdiff = 'OutputData/ElasticityEigenproblem_eigenvalues_0001.csv'
+    # Writes the same output file as the scalar-coefficient test
+    prereq = MFEMElasticityEigenproblem
+    requirement = 'The system shall reproduce the eigenvalues of a scalar unit right-hand-side coefficient when an identity matrix right-hand-side coefficient is used on a vector H1 space in an MFEM eigenproblem.'
+    design = 'MFEMEigenproblem.md'
+    issues = '#34193'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+  []
+  [MFEMEigenproblemMatrixRHSWrongSize]
+    type = RunException
+    input = elasticity_eigenproblem.i
+    cli_args = "Problem/rhs_matrix_coefficient='1 0;0 1'"
+    expect_err = 'A matrix rhs_coefficient on an H1 or L2 finite element space must be 3x3 to match '
+                 'the number of components of the space, but it is 2x2.'
+    requirement = 'The system shall report an error if the size of a matrix right-hand-side coefficient does not match the number of components of an H1 or L2 space in an MFEM eigenproblem.'
+    design = 'MFEMEigenproblem.md'
+    issues = '#34193'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+  []
+  [MFEMAnisotropicDiffusion]
+    type = CSVDiff
+    csvdiff = 'OutputData/AnisotropicDiffusion.csv'
+    input = anisotropic_diffusion.i
+    requirement = 'The system shall have the ability to solve anisotropic diffusion problems with a given coefficient matrix, using MFEM.'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+    issues = '#33986'
+  []
+  [MFEMConflictingCoefficientsError]
+    type = RunException
+    input = anisotropic_diffusion.i
+    cli_args = 'Kernels/bilinear_form/coefficient=10.0'
+    expect_err = "Specify only one of "
+    requirement = 'The system shall error given a user specifies a scalar and matrix coefficient in an MFEM kernel.'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+    issues = '#33986'
+  []
+  [MFEMVariableAnisotropicDiffusion]
+    type = CSVDiff
+    input = variable_anisotropic_diffusion.i
+    csvdiff = 'OutputData/VariableAnisotropicDiffusion.csv'
+    requirement = 'The system shall solve anisotropic diffusion on an embedded surface using a non-symmetric matrix assembled from spatially varying scalar functions and numeric literals.'
+    design = 'MFEMMatrixCoefficientFunction.md'
+    issues = '#33986'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+  []
+  [MFEMTimeDependentAnisotropicDiffusion]
+    type = CSVDiff
+    input = time_dependent_anisotropic_diffusion.i
+    csvdiff = 'OutputData/TimeDependentAnisotropicDiffusion.csv'
+    requirement = 'The system shall solve a transient problem with time-dependent anisotropic diffusion on an embedded surface.'
+    design = 'MFEMMatrixCoefficientFunction.md'
+    issues = '#33986'
+    capabilities = 'mfem'
+    compute_devices = 'cpu cuda'
+    recover = false
+    restep = false
   []
 []

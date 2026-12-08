@@ -13,4 +13,301 @@
     design = 'UserObjects/index.md'
     issues = '#19995'
   []
+  [domain_uo_overlapping_interfaces]
+    # This test is designed to check whether the system correctly performs DomainUO callbacks and
+    # Exodiff checks on partially overlapping sidesets.
+    # Without the fix in ComputeUserObjectsThread, the conservation check fails because
+    # executeOnBoundary() is mistakenly called for the interface.
+    requirement = 'The system shall preserve the solution and domain user object interface conservation check on partially overlapping sidesets'
+    design = 'UserObjects/index.md'
+    issues = '#34282'
+    # finalize() detects missing or repeated DomainUO contributions.
+    # Exodiff checks the solution against the same gold file in both cases.
+    [higher_id]
+      type = Exodiff
+      # ParsedGenerateSideset requires a replicated mesh.
+      mesh_mode = REPLICATED
+      input = overlapping-interface.i
+      exodiff = overlapping-interface_out.e
+      detail = 'when the selected subset has the higher boundary ID, and'
+    []
+    [lower_id]
+      type = Exodiff
+      mesh_mode = REPLICATED
+      input = overlapping-interface.i
+      cli_args = 'Mesh/renumber/new_boundary="20 10"
+                  Outputs/file_base=overlapping-interface_lower_id_out'
+      # The gold symlink points to the same overlapping-interface_out.e reference.
+      exodiff = overlapping-interface_lower_id_out.e
+      detail = 'when the selected subset has the lower boundary ID.'
+    []
+  []
+
+  [prevent_wrong_boundary_calls]
+    # This test is designed to check whether the system correctly performs DomainUO callbacks
+    # and does not mistakenly execute executeOnBoundary() on an interface boundary.
+    # Without the fix in ComputeUserObjectsThread, the test fails because executeOnBoundary()
+    # is called on an interface boundary.
+    type = RunApp
+    # ParsedGenerateSideset requires a replicated mesh.
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    cli_args = 'UserObjects/conservation/check_interface_calls=false Outputs/exodus=false'
+    requirement = 'The system shall be able to execute user objects that perform operations on elements, boundaries, and interfaces and verify that boundary callbacks are not executed on interface boundaries.'
+    design = 'UserObjects/index.md'
+    issues = '#34282'
+  []
+
+  [prevent_wrong_interface_number_calls]
+    # This test is designed to check whether the system correctly performs DomainUO callbacks
+    # and does not execute the interface callback an incorrect number of times.
+    # Without the fix in ThreadedElementLoop, the test fails because executeOnInterface()
+    # is called twice on overlapping interfaces.
+    type = RunApp
+    # ParsedGenerateSideset requires a replicated mesh.
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    cli_args = 'UserObjects/conservation/check_boundary_calls=false Outputs/exodus=false'
+    requirement = 'The system shall be able to execute user objects that perform operations on elements, boundaries, and interfaces and verify interface execution counts when boundary call checking is disabled.'
+    design = 'UserObjects/index.md'
+    issues = '#34282'
+  []
+
+  [execution_restrictions]
+    requirement = 'The system shall respect domain user object execution restrictions'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #34421 #34631'
+    [unrestricted]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/expected_element_calls=4 '
+                 'UserObjects/domain_uo/expected_boundary_calls=10 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=4 '
+                 'UserObjects/domain_uo/expected_external_side_calls=8 '
+                 'UserObjects/domain_uo/expected_interface_calls=0'
+      detail = 'when unrestricted across all blocks and boundaries,'
+    []
+    [block_restricted]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/block=0 '
+                 'UserObjects/domain_uo/expected_element_calls=2 '
+                 'UserObjects/domain_uo/expected_boundary_calls=6 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=1 '
+                 'UserObjects/domain_uo/expected_external_side_calls=4 '
+                 'UserObjects/domain_uo/expected_interface_calls=0'
+      detail = 'when restricted to a subset of blocks,'
+    []
+    [interface_selected]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/block=0 '
+                 'UserObjects/domain_uo/interface_boundaries=mid '
+                 'UserObjects/domain_uo/expected_element_calls=2 '
+                 'UserObjects/domain_uo/expected_boundary_calls=4 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=1 '
+                 'UserObjects/domain_uo/expected_external_side_calls=4 '
+                 'UserObjects/domain_uo/expected_interface_calls=2'
+      detail = 'when interface boundaries are selected,'
+    []
+    [boundaries_selected]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/block=0 '
+                 'UserObjects/domain_uo/boundaries=bottom '
+                 'UserObjects/domain_uo/interface_boundaries=mid '
+                 'UserObjects/domain_uo/expected_element_calls=2 '
+                 'UserObjects/domain_uo/expected_boundary_calls=2 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=1 '
+                 'UserObjects/domain_uo/expected_external_side_calls=4 '
+                 'UserObjects/domain_uo/expected_interface_calls=2'
+      detail = 'when both boundary and interface selections are set,'
+    []
+    [boundaries_empty]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/block=0 '
+                 'UserObjects/domain_uo/boundaries= '
+                 'UserObjects/domain_uo/interface_boundaries=mid '
+                 'UserObjects/domain_uo/expected_element_calls=2 '
+                 'UserObjects/domain_uo/expected_boundary_calls=0 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=1 '
+                 'UserObjects/domain_uo/expected_external_side_calls=4 '
+                 'UserObjects/domain_uo/expected_interface_calls=2'
+      detail = 'when boundary execution is disabled with an empty boundary list,'
+    []
+    [internal_sides_opted_out]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/executes_on_internal_sides=false '
+                 'UserObjects/domain_uo/expected_element_calls=4 '
+                 'UserObjects/domain_uo/expected_boundary_calls=10 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=0 '
+                 'UserObjects/domain_uo/expected_external_side_calls=8 '
+                 'UserObjects/domain_uo/expected_interface_calls=0'
+      detail = 'when internal-side execution is disabled on an unrestricted object, and'
+    []
+    [block_and_internal_sides_opted_out]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'UserObjects/domain_uo/block=0 '
+                 'UserObjects/domain_uo/boundaries=bottom '
+                 'UserObjects/domain_uo/interface_boundaries=mid '
+                 'UserObjects/domain_uo/executes_on_internal_sides=false '
+                 'UserObjects/domain_uo/expected_element_calls=2 '
+                 'UserObjects/domain_uo/expected_boundary_calls=2 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=0 '
+                 'UserObjects/domain_uo/expected_external_side_calls=4 '
+                 'UserObjects/domain_uo/expected_interface_calls=2'
+      detail = 'when internal-side execution is disabled alongside block, boundary, and interface '
+               'restrictions.'
+    []
+  []
+
+  [internal_side_material_reinit]
+    requirement = 'The system shall skip internal-side face and neighbor material evaluation for '
+                  'domain user objects that opt out of internal-side execution'
+    design = 'UserObjects/index.md'
+    issues = '#34631'
+    [default_evaluates_neighbor]
+      type = RunException
+      input = execution-restrictions.i
+      cli_args = 'Materials/active=test_mat Materials/test_mat/error_on_neighbor=true '
+                 'UserObjects/domain_uo/boundaries= UserObjects/domain_uo/mat_prop=test_prop'
+      expect_err = 'The neighbor copy of test_mat_neighbor should not have been computed'
+      detail = 'while still evaluating neighbor materials by default,'
+    []
+    [opted_out_skips_reinit]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'Materials/active=test_mat Materials/test_mat/error_on_face=true '
+                 'Materials/test_mat/error_on_neighbor=true '
+                 'UserObjects/domain_uo/boundaries= '
+                 'UserObjects/domain_uo/executes_on_internal_sides=false '
+                 'UserObjects/domain_uo/mat_prop=test_prop '
+                 'UserObjects/domain_uo/expected_element_calls=4 '
+                 'UserObjects/domain_uo/expected_boundary_calls=0 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=0 '
+                 'UserObjects/domain_uo/expected_external_side_calls=8 '
+                 'UserObjects/domain_uo/expected_interface_calls=0'
+      detail = 'when all domain user objects opt out, and'
+    []
+    [mixed_opt_in_and_opt_out]
+      type = RunApp
+      input = execution-restrictions.i
+      cli_args = 'Materials/active=test_mat Materials/test_mat/error_on_face=true '
+                 'Materials/test_mat/error_on_neighbor=true '
+                 'UserObjects/domain_uo/boundaries= '
+                 'UserObjects/domain_uo/executes_on_internal_sides=false '
+                 'UserObjects/domain_uo/mat_prop=test_prop '
+                 'UserObjects/domain_uo/expected_element_calls=4 '
+                 'UserObjects/domain_uo/expected_boundary_calls=0 '
+                 'UserObjects/domain_uo/expected_internal_side_calls=0 '
+                 'UserObjects/domain_uo/expected_external_side_calls=8 '
+                 'UserObjects/domain_uo/expected_interface_calls=0 '
+                 'UserObjects/domain_uo_internal/type=TestDomainUserObject '
+                 'UserObjects/domain_uo_internal/execute_on=TIMESTEP_END '
+                 'UserObjects/domain_uo_internal/boundaries= '
+                 'UserObjects/domain_uo_internal/expected_element_calls=4 '
+                 'UserObjects/domain_uo_internal/expected_boundary_calls=0 '
+                 'UserObjects/domain_uo_internal/expected_internal_side_calls=4 '
+                 'UserObjects/domain_uo_internal/expected_external_side_calls=8 '
+                 'UserObjects/domain_uo_internal/expected_interface_calls=0'
+      detail = 'when another domain user object on the same block still executes on internal '
+               'sides.'
+    []
+  []
+
+  [boundary_selection]
+    requirement = 'The system shall execute domain user objects'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #32413 #34421'
+    [unset]
+      detail = 'on every boundary not selected as an interface when boundaries is unset,'
+      type = RunApp
+      mesh_mode = REPLICATED
+      input = overlapping-interface.i
+      # When boundaries is unset, boundary callbacks run on every non-interface boundary ID. Boundary
+      # IDs are not limited to the mesh exterior: crack tags 2 internal sides between blocks 0 and 1,
+      # and both are included even though they have neighbors. The 6 calls consist of these 2 crack
+      # sides and block 0's 4 exterior sides (2 bottom, 1 left, and 1 right); the overlapping 'new'
+      # interface boundary ID is excluded.
+      cli_args = 'UserObjects/conservation/expected_boundary_calls=6 Outputs/exodus=false'
+    []
+    [selected]
+      detail = 'only on the boundary IDs listed in boundaries when it is set, and'
+      type = RunApp
+      mesh_mode = REPLICATED
+      input = overlapping-interface.i
+      # The selected bottom boundary has 2 element sides in block 0 (nx = 2).
+      cli_args = 'UserObjects/conservation/boundaries=bottom UserObjects/conservation/expected_boundary_calls=2 Outputs/exodus=false'
+    []
+    [empty]
+      detail = 'on no boundaries when boundaries is set to an empty list.'
+      type = RunApp
+      mesh_mode = REPLICATED
+      input = overlapping-interface.i
+      # An explicitly empty list disables all boundary callbacks without disabling independently
+      # selected interface callbacks.
+      cli_args = 'UserObjects/conservation/boundaries= UserObjects/conservation/expected_boundary_calls=0 UserObjects/conservation/check_conservation=false Outputs/exodus=false'
+    []
+  []
+
+  [boundary_selection_accepts_internal_side]
+    requirement = 'The system shall execute a domain user object on a selected boundary containing internal sides.'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #32413 #34421'
+    type = RunApp
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    # This test only checks that the 2 internal sides tagged as crack are selected. Restricting
+    # boundary execution to crack prevents this test user object from collecting the Robin
+    # contribution on bottom, so it cannot reconstruct the complete nodal residual. Disable that
+    # residual check here.
+    cli_args = 'UserObjects/conservation/boundaries=crack UserObjects/conservation/expected_boundary_calls=2 UserObjects/conservation/check_conservation=false Outputs/exodus=false'
+  []
+
+  [interface_boundary_rejects_external_side]
+    requirement = 'The system shall reject a DomainUserObject interface boundary selection containing an external side.'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #32413 #34421'
+    type = RunException
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    cli_args = 'UserObjects/conservation/interface_boundaries=bottom Outputs/exodus=false'
+    expect_err = 'contains an external side, but interface boundaries must contain neighbors'
+  []
+
+  [reject_nonexistent_boundary]
+    requirement = 'The system shall reject a nonexistent boundary name selected for DomainUserObject boundary execution.'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #32413 #34421'
+    type = RunException
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    cli_args = 'UserObjects/conservation/boundaries=non_existing_boundary Outputs/exodus=false'
+    expect_err = "Boundary 'non_existing_boundary' does not exist in the mesh"
+  []
+
+  [reject_nonexistent_interface]
+    requirement = 'The system shall reject a nonexistent boundary name selected for DomainUserObject interface execution.'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #32413 #34421'
+    type = RunException
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    cli_args = 'UserObjects/conservation/interface_boundaries=non_existing_boundary Outputs/exodus=false'
+    expect_err = "Boundary 'non_existing_boundary' does not exist in the mesh"
+  []
+
+  [boundary_interface_overlap]
+    requirement = 'The system shall reject a DomainUserObject boundary ID selected for both boundary and interface execution.'
+    design = 'UserObjects/index.md'
+    issues = '#19995 #32413 #34421'
+    type = RunException
+    mesh_mode = REPLICATED
+    input = overlapping-interface.i
+    cli_args = 'UserObjects/conservation/boundaries=new Outputs/exodus=false'
+    expect_err = 'cannot be selected by both boundaries and interface_boundaries'
+  []
 []

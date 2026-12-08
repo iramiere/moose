@@ -14,7 +14,7 @@
     csvdiff = 'PermFromPoro01_out.csv'
     rel_err = 1.0E-5
     prereq = 'PermFromPoro01'
-    requirement = 'The system shall be able to calculate permeability as a Kozeny-Carman function of porosity, where permeability is defined via setting a grain size.'
+    requirement = 'The system shall be able to calculate permeability as a Kozeny-Carman function of porosity, where permeability is defined via setting a grain size, using a finite volume discretization.'
     issues = '#7632 #21275'
     design = 'porous_flow/permeability.md PorousFlowPermeabilityKozenyCarman.md'
   []
@@ -81,7 +81,7 @@
     csvdiff = 'PermFromPoro03_out.csv'
     rel_err = 1.0E-5
     prereq = 'PermFromPoro03'
-    requirement = 'The system shall be able to calculate permeability as an exponential function of porosity, where an anisotropy is specified, and k is defined through an exponential function.'
+    requirement = 'The system shall be able to calculate permeability as an exponential function of porosity, where an anisotropy is specified, and k is defined through an exponential function, using a finite volume discretization.'
     issues = '#7632 #21275'
     design = 'porous_flow/permeability.md PorousFlowPermeabilityExponential.md'
   []
@@ -169,7 +169,7 @@
     csvdiff = 'PermTensorFromVar01_out.csv'
     prereq = 'PermTensorFromVar01'
     rel_err = 1.0E-5
-    requirement = 'The system shall be able to calculate permeability as a product of an anisotropic tensor and a constant term.'
+    requirement = 'The system shall be able to calculate permeability as a product of an anisotropic tensor and a constant term, using a finite volume discretization.'
     issues = '#8061 #21275'
     design = 'porous_flow/permeability.md PorousFlowPermeabilityConstFromVar.md'
   []
@@ -280,5 +280,121 @@
     requirement = 'The system shall set porosity computed by an exponential relationship, using automatic differentiation, to the user-specified lower bound when the computed porosity is less than that bound.'
     issues = '#33944'
     design = 'porous_flow/porosity.md PorousFlowPorosity.md'
+  []
+  [vinsome_westerveld]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    csvdiff = vinsome_westerveld_out.csv
+    requirement = 'The system shall be able to calculate porosity as a linear function of effective porepressure, temperature and volumetric strain, plus a thermal-opening term proportional to the heat content of the adjacent matrix computed using the Vinsome-Westerveld method.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_porosity_min]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Materials/porosity_VW/porosity_min=0.5 Outputs/file_base=vinsome_westerveld_porosity_min_out'
+    csvdiff = vinsome_westerveld_porosity_min_out.csv
+    requirement = 'The system shall set porosity computed using the Vinsome-Westerveld thermal-opening method to the user-specified lower bound when the computed porosity is less than that bound.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_one_step]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Executioner/dt=4E6 Executioner/num_steps=1 Outputs/file_base=vinsome_westerveld_one_step_out'
+    csvdiff = vinsome_westerveld_one_step_out.csv
+    requirement = 'The system shall calculate porosity using the Vinsome-Westerveld thermal-opening method in agreement with a hand calculation of a single time step.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_start_time]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Materials/porosity_VW/vw_start_time=1E7 Outputs/file_base=vinsome_westerveld_start_time_out'
+    csvdiff = vinsome_westerveld_start_time_out.csv
+    requirement = 'The system shall set the Vinsome-Westerveld thermal-opening term to zero before the user-specified start time, and treat the fracture-face temperature change at the start time as a step change.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_no_temperature]
+    type = RunException
+    input = vinsome_westerveld.i
+    cli_args = "Materials/active='ps porosity_VW'"
+    expect_err = 'a temperature Material is required'
+    requirement = 'The system shall produce an error if the Vinsome-Westerveld porosity is used without a temperature Material.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_large_thickness]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Executioner/num_steps=3 Materials/porosity_VW/matrix_thickness=1E6 Outputs/file_base=vinsome_westerveld_large_thickness_out'
+    csvdiff = vinsome_westerveld_large_thickness_out.csv
+    requirement = 'The system shall calculate the same Vinsome-Westerveld thermal-opening porosity as for a semi-infinite matrix when the matrix thickness is very large.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_small_thickness]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Executioner/num_steps=3 Materials/porosity_VW/matrix_thickness=0.01 Outputs/file_base=vinsome_westerveld_small_thickness_out'
+    csvdiff = vinsome_westerveld_small_thickness_out.csv
+    requirement = 'The system shall limit the Vinsome-Westerveld thermal opening to that of a fully cooled, insulated matrix layer when the matrix thickness is small compared with the diffusion length.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_thin_thickness]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Executioner/num_steps=3 Materials/porosity_VW/matrix_thickness=1E-6 Outputs/file_base=vinsome_westerveld_thin_thickness_out'
+    csvdiff = vinsome_westerveld_thin_thickness_out.csv
+    requirement = 'The system shall calculate the Vinsome-Westerveld thermal opening of a matrix layer that is much thinner than the diffusion length, for which the layer temperature is uniform.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_thickness_one_step]
+    type = CSVDiff
+    input = vinsome_westerveld.i
+    cli_args = 'Executioner/dt=4E6 Executioner/num_steps=1 Materials/porosity_VW/matrix_thickness=1 Outputs/file_base=vinsome_westerveld_thickness_one_step_out'
+    csvdiff = vinsome_westerveld_thickness_one_step_out.csv
+    requirement = 'The system shall calculate the Vinsome-Westerveld thermal-opening porosity of a matrix layer of finite thickness in agreement with a hand calculation of a single time step.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_sqrt]
+    type = CSVDiff
+    input = vinsome_westerveld_sqrt.i
+    cli_args = 'Executioner/end_time=10'
+    csvdiff = vinsome_westerveld_sqrt_out.csv
+    requirement = 'The system shall calculate the Vinsome-Westerveld thermal-opening porosity of a semi-infinite matrix when the fracture-face temperature slowly cycles.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_sqrt_thickness]
+    type = CSVDiff
+    input = vinsome_westerveld_sqrt.i
+    cli_args = 'Executioner/end_time=10 Materials/porosity_VW/matrix_thickness=1 Outputs/file_base=vinsome_westerveld_sqrt_thickness_out'
+    csvdiff = vinsome_westerveld_sqrt_thickness_out.csv
+    requirement = 'The system shall calculate the Vinsome-Westerveld thermal-opening porosity of an insulated matrix layer of finite thickness when the fracture-face temperature slowly cycles.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_pulse]
+    type = CSVDiff
+    input = vinsome_westerveld_pulse.i
+    cli_args = 'Executioner/end_time=1'
+    csvdiff = vinsome_westerveld_pulse_out.csv
+    requirement = 'The system shall calculate the Vinsome-Westerveld thermal-opening porosity of a semi-infinite matrix when the fracture-face temperature follows a long cold pulse and then cycles.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
+  []
+  [vinsome_westerveld_pulse_thickness]
+    type = CSVDiff
+    input = vinsome_westerveld_pulse.i
+    cli_args = 'Executioner/end_time=1 Materials/porosity_VW/matrix_thickness=1 Outputs/file_base=vinsome_westerveld_pulse_thickness_out'
+    csvdiff = vinsome_westerveld_pulse_thickness_out.csv
+    requirement = 'The system shall calculate the Vinsome-Westerveld thermal-opening porosity of an insulated matrix layer of finite thickness when the fracture-face temperature follows a long cold pulse and then cycles.'
+    issues = '#33944'
+    design = 'porous_flow/porosity.md PorousFlowPorosityVinsomeWesterveld.md'
   []
 []

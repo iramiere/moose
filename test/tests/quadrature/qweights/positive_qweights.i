@@ -1,8 +1,8 @@
 [Mesh]
-  [./square]
+  [square]
     type = FileMeshGenerator
     file = cube.e
-  [../]
+  []
 []
 
 [Variables]
@@ -26,6 +26,7 @@
     type = RobinBC
     variable = u
     boundary = '1 2 3 4 5 6'
+    coefficient = 2
   []
 []
 
@@ -47,9 +48,9 @@
 
 [Executioner]
   type = Steady
-  [./Quadrature]
+  [Quadrature]
     allow_negative_qweights = false
-  [../]
+  []
   solve_type = 'NEWTON'
   petsc_options_iname = "-pc_type"
   petsc_options_value = "hypre"

@@ -12,6 +12,8 @@
 #include "GeneralPostprocessor.h"
 #include "SubChannelMesh.h"
 
+class SubChannel1PhaseProblem;
+
 /**
  * Calculates the total heat rate $[W]$ that goes into the coolant from all the heated fuel pins
  * based on the variable q_prime
@@ -23,12 +25,14 @@ public:
   SCMPinPowerPostprocessor(const InputParameters & params);
   virtual void initialize() override {}
   virtual void execute() override;
-  virtual void finalize() override {}
+  virtual void finalize() override;
   virtual Real getValue() const override;
 
 protected:
   /// geometric information
   const SubChannelMesh & _mesh;
+  /// subchannel problem that holds the solution
+  const SubChannel1PhaseProblem & _scm_problem;
   /// value we want to calculate
   Real _value;
 };

@@ -9,6 +9,8 @@
 
 #include "SubChannelMesh.h"
 
+#include <algorithm>
+
 InputParameters
 SubChannelMesh::validParams()
 {
@@ -49,7 +51,8 @@ SubChannelMesh::SubChannelMesh(const SubChannelMesh & other_mesh)
     _assembly_flow_area(other_mesh._assembly_flow_area),
     _assembly_wetted_perimeter(other_mesh._assembly_wetted_perimeter),
     _assembly_hydraulic_diameter(other_mesh._assembly_hydraulic_diameter),
-    _n_cells(other_mesh._n_cells)
+    _n_cells(other_mesh._n_cells),
+    _gap_center_distance(other_mesh._gap_center_distance)
 {
   _subchannel_position = other_mesh._subchannel_position;
 }
@@ -63,7 +66,7 @@ SubChannelMesh::generateZGrid(Real unheated_length_entry,
 {
   Real L = unheated_length_entry + heated_length + unheated_length_exit;
   Real dz = L / n_cells;
-  for (unsigned int i = 0; i < n_cells + 1; i++)
+  for (const auto i : make_range(n_cells + 1))
     z_grid.push_back(dz * i);
 }
 
@@ -93,6 +96,21 @@ SubChannelMesh::getZIndex(const Point & point) const
   return lo;
 }
 
+std::pair<unsigned int, Real>
+SubChannelMesh::getAxialInterpolation(Real z) const
+{
+  mooseAssert(_z_grid.size() > 1, "The axial grid needs at least one cell.");
+  const auto n_cells = _z_grid.size() - 1;
+  if (z <= _z_grid.front())
+    return {0, 0.0};
+  if (z >= _z_grid.back())
+    return {n_cells - 1, 1.0};
+  // First grid point strictly above z; the cell starts one point below it
+  const auto it = std::upper_bound(_z_grid.begin(), _z_grid.end(), z);
+  const unsigned int iz = std::distance(_z_grid.begin(), it) - 1;
+  return {iz, (z - _z_grid[iz]) / (_z_grid[iz + 1] - _z_grid[iz])};
+}
+
 Node *
 SubChannelMesh::getDuctNodeFromChannel(Node * channel_node) const
 {
@@ -105,6 +123,20 @@ SubChannelMesh::getChannelNodeFromDuct(Node * duct_node) const
 {
   auto it = _duct_node_to_chan_map.find(duct_node);
   return (it == _duct_node_to_chan_map.end()) ? nullptr : it->second;
+}
+
+void
+SubChannelMesh::computeGapCenterDistances()
+{
+  const auto n_gaps = getNumOfGapsPerLayer();
+  _gap_center_distance.resize(n_gaps);
+  for (const auto i_gap : make_range(n_gaps))
+  {
+    const auto & [i_ch, j_ch] = getGapChannels(i_gap);
+    const auto & pos_i = _subchannel_position[i_ch];
+    const auto & pos_j = _subchannel_position[j_ch];
+    _gap_center_distance[i_gap] = std::hypot(pos_i[0] - pos_j[0], pos_i[1] - pos_j[1]);
+  }
 }
 
 void
@@ -121,7 +153,7 @@ SubChannelMesh::setChannelToDuctMaps(const std::vector<Node *> & duct_nodes)
     mooseError(
         "setChannelToDuctMaps: _subchannel_position is empty; cannot map duct nodes to channels.");
 
-  for (size_t i = 0; i < duct_nodes.size(); ++i)
+  for (const auto i : index_range(duct_nodes))
   {
     Node * dn = duct_nodes[i];
 
@@ -131,7 +163,7 @@ SubChannelMesh::setChannelToDuctMaps(const std::vector<Node *> & duct_nodes)
 
     const Point ductpos((*dn)(0), (*dn)(1), 0.0);
 
-    for (unsigned int j = 0; j < _subchannel_position.size(); ++j)
+    for (const auto j : index_range(_subchannel_position))
     {
       const Point chanpos(_subchannel_position[j][0], _subchannel_position[j][1], 0.0);
       const Real dist = (chanpos - ductpos).norm();

@@ -25,6 +25,7 @@
 #include "libmesh/elem_side_builder.h"
 
 #include <unordered_map>
+#include <algorithm>
 
 // libMesh forward declarations
 namespace libMesh
@@ -266,9 +267,17 @@ public:
    */
   const MooseArray<Real> & JxW() const { return _current_JxW; }
 
-  const MooseArray<ADReal> & adJxW() const { return _ad_JxW; }
+  const MooseArray<ADReal> & adJxW() const
+  {
+    _need_ad_volume_map = true;
+    return _ad_elem_map.JxW;
+  }
 
-  const MooseArray<ADReal> & adJxWFace() const { return _ad_JxW_face; }
+  const MooseArray<ADReal> & adJxWFace() const
+  {
+    _need_ad_face_map = true;
+    return _ad_JxW_face;
+  }
 
   const MooseArray<ADReal> & adCurvatures() const;
 
@@ -288,17 +297,7 @@ public:
    * Returns the reference to the AD version of the coordinate transformation coefficients
    * @return A _reference_.  Make sure to store this as a reference!
    */
-  const MooseArray<ADReal> & adCoordTransformation() const
-  {
-    // Coord values for non-cartesian coordinate systems are functions of the locations of the
-    // quadrature points in physical space. We also have no way of knowing whether this was called
-    // from a volumetric or face object so we should set both volumetric and face xyz to true
-    _calculate_xyz = true;
-    _calculate_face_xyz = true;
-
-    _calculate_ad_coord = true;
-    return _ad_coord;
-  }
+  const MooseArray<ADReal> & adCoordTransformation() const;
 
   /**
    * Get the coordinate system type
@@ -381,17 +380,23 @@ public:
     return _neighbor_extra_elem_ids[id];
   }
 
-  const MooseArray<ADPoint> & adNormals() const { return _ad_normals; }
+  const MooseArray<ADPoint> & adNormals() const
+  {
+    _need_ad_face_map = true;
+    return _ad_normals;
+  }
 
   const MooseArray<ADPoint> & adQPoints() const
   {
     _calculate_xyz = true;
-    return _ad_q_points;
+    _need_ad_volume_map = true;
+    return _ad_elem_map.q_points;
   }
 
   const MooseArray<ADPoint> & adQPointsFace() const
   {
     _calculate_face_xyz = true;
+    _need_ad_face_map = true;
     return _ad_q_points_face;
   }
 
@@ -669,6 +674,12 @@ public:
                              Real tolerance,
                              const std::vector<Point> * const pts,
                              const std::vector<Real> * const weights = nullptr);
+
+  /**
+   * Reinitialize FE data for a neighbor element that is itself the face, i.e. a surface element
+   * without an interior parent, with a given set of reference points on that element
+   */
+  void reinitNeighborSurfaceElemRef(const Elem * neighbor_elem, const std::vector<Point> & pts);
 
   /**
    * Reintialize dual basis coefficients based on a customized quadrature rule
@@ -1312,6 +1323,7 @@ public:
   template <typename T>
   const ADTemplateVariablePhiGradient<T> & adGradPhi(const MooseVariableFE<T> & v) const
   {
+    _need_ad_grad_phi = true;
     return _ad_grad_phi_data.at(v.feType());
   }
   const VariablePhiValue & phi(const MooseVariableField<Real> &) const { return _phi; }
@@ -1673,6 +1685,12 @@ public:
    */
   void needADGradPhiFace() const { _need_ad_grad_phi_face = true; }
 
+  /**
+   * Request that element reinitialization compute the AD shape function gradients. Variables call
+   * this when an object needs their AD gradient or their AD test function gradients.
+   */
+  void needADGradPhi() const { _need_ad_grad_phi = true; }
+
   template <typename OutputType>
   const typename OutputTools<OutputType>::VariablePhiSecond & feSecondPhiFace(FEType type) const
   {
@@ -1964,6 +1982,35 @@ public:
 
 private:
   /**
+   * The reference-to-physical map of an element at quadrature points with possible dependence on
+   * the nonlinear displacement variables. computeSinglePointMapAD fills every member that the
+   * element dimension uses; the physical points only when requested.
+   */
+  struct ADElemMap
+  {
+    /// Physical derivatives with respect to the reference coordinates
+    std::vector<VectorValue<ADReal>> dxyzdxi;
+    std::vector<VectorValue<ADReal>> dxyzdeta;
+    std::vector<VectorValue<ADReal>> dxyzdzeta;
+    /// Jacobian determinant
+    std::vector<ADReal> jac;
+    /// Jacobian determinant times the quadrature weight
+    MooseArray<ADReal> JxW;
+    /// Physical quadrature points
+    MooseArray<VectorValue<ADReal>> q_points;
+    /// Inverse map: reference derivatives with respect to the physical coordinates
+    std::vector<ADReal> dxidx;
+    std::vector<ADReal> dxidy;
+    std::vector<ADReal> dxidz;
+    std::vector<ADReal> detadx;
+    std::vector<ADReal> detady;
+    std::vector<ADReal> detadz;
+    std::vector<ADReal> dzetadx;
+    std::vector<ADReal> dzetady;
+    std::vector<ADReal> dzetadz;
+  };
+
+  /**
    * Just an internal helper function to reinit the volume FE objects.
    *
    * @param elem The element we are using to reinit
@@ -2019,19 +2066,42 @@ private:
   void computeGradPhiAD(const Elem * elem,
                         unsigned int n_qp,
                         ADTemplateVariablePhiGradient<OutputType> & grad_phi,
-                        libMesh::FEGenericBase<OutputType> * fe);
+                        libMesh::FEGenericBase<OutputType> * fe,
+                        const ADElemMap & map);
 
   /**
    * resize any objects that contribute to automatic differentiation-related mapping calculations
    */
-  void resizeADMappingObjects(unsigned int n_qp, unsigned int dim);
+  void
+  resizeADMappingObjects(unsigned int n_qp, unsigned int dim, bool compute_points, ADElemMap & map);
 
   /**
    * compute the finite element reference-physical mapping quantities (such as JxW) with possible
    * dependence on nonlinear displacement variables at a single quadrature point
+   * @param elem The element, which supplies the dimension and the error output
+   * @param node_points The positions of the mapping nodes
+   * @param fe_map The map of \p elem, reinitialized at the quadrature points
+   * @param qw The quadrature weights
+   * @param p The quadrature point index
+   * @param compute_points Whether to compute the physical quadrature point
+   * @param map The AD map to fill at \p p, previously resized by resizeADMappingObjects
    */
-  void
-  computeSinglePointMapAD(const Elem * elem, const std::vector<Real> & qw, unsigned p, FEBase * fe);
+  void computeSinglePointMapAD(const Elem & elem,
+                               const std::vector<VectorValue<ADReal>> & node_points,
+                               const libMesh::FEMap & fe_map,
+                               const std::vector<Real> & qw,
+                               unsigned p,
+                               bool compute_points,
+                               ADElemMap & map);
+
+  /**
+   * Fill _ad_elem_node_points with the positions of the nodes of \p elem, with derivatives with
+   * respect to the displacement degrees of freedom when \p do_derivatives is true. A node without
+   * degrees of freedom of a displacement variable, such as a TET14 face node with SECOND order
+   * displacements, is displaced by interpolating the displacement from the other element nodes, so
+   * its position depends on their degrees of freedom.
+   */
+  void computeADElemNodePoints(const Elem & elem, bool do_derivatives);
 
   /**
    * Add local residuals of all field variables for a tag onto the tag's residual vector
@@ -2773,6 +2843,16 @@ protected:
   /// mesh propagates the displacement derivatives of the face map into every shape function
   /// gradient, which is expensive and unnecessary when only values and normals are used.
   mutable bool _need_ad_grad_phi_face = false;
+  /// Whether any object needs the AD element shape function gradients
+  mutable bool _need_ad_grad_phi = false;
+  /// Whether any object needs the AD element JxW, quadrature points or coordinate transformation.
+  /// On a displaced mesh their map carries derivatives for every element node displacement. That
+  /// costs time even when no object reads them, and it needs an AD derivative size of at least the
+  /// element's displacement dofs (81 on a HEX27).
+  mutable bool _need_ad_volume_map = false;
+  /// Whether any object needs the AD face JxW, normals, quadrature points, curvatures or coordinate
+  /// transformation, which computeFaceMap provides on displaced meshes
+  mutable bool _need_ad_face_map = false;
 
   /**
    * The residual vector tags that Assembly could possibly contribute to.
@@ -2814,25 +2894,16 @@ protected:
   /// Temporary work data for reinitAtPhysical()
   std::vector<Point> _temp_reference_points;
 
-  /// AD quantities
-  std::vector<VectorValue<ADReal>> _ad_dxyzdxi_map;
-  std::vector<VectorValue<ADReal>> _ad_dxyzdeta_map;
-  std::vector<VectorValue<ADReal>> _ad_dxyzdzeta_map;
+  /// The AD map of the current element. A face reinit evaluates it at the face quadrature points
+  /// for the AD face shape function gradients.
+  ADElemMap _ad_elem_map;
+
+  /// AD face tangents and second derivatives, used by computeFaceMap
+  std::vector<VectorValue<ADReal>> _ad_face_dxyzdxi_map;
+  std::vector<VectorValue<ADReal>> _ad_face_dxyzdeta_map;
   std::vector<VectorValue<ADReal>> _ad_d2xyzdxi2_map;
   std::vector<VectorValue<ADReal>> _ad_d2xyzdxideta_map;
   std::vector<VectorValue<ADReal>> _ad_d2xyzdeta2_map;
-  std::vector<ADReal> _ad_jac;
-  MooseArray<ADReal> _ad_JxW;
-  MooseArray<VectorValue<ADReal>> _ad_q_points;
-  std::vector<ADReal> _ad_dxidx_map;
-  std::vector<ADReal> _ad_dxidy_map;
-  std::vector<ADReal> _ad_dxidz_map;
-  std::vector<ADReal> _ad_detadx_map;
-  std::vector<ADReal> _ad_detady_map;
-  std::vector<ADReal> _ad_detadz_map;
-  std::vector<ADReal> _ad_dzetadx_map;
-  std::vector<ADReal> _ad_dzetady_map;
-  std::vector<ADReal> _ad_dzetadz_map;
 
   MooseArray<ADReal> _ad_JxW_face;
   MooseArray<VectorValue<ADReal>> _ad_normals;
@@ -2844,6 +2915,13 @@ protected:
    * Container of displacement numbers and directions
    */
   std::vector<std::pair<unsigned int, unsigned short>> _disp_numbers_and_directions;
+
+  /// The positions of the nodes of the element passed to computeADElemNodePoints
+  std::vector<VectorValue<ADReal>> _ad_elem_node_points;
+  /// Working vectors for computeADElemNodePoints
+  std::vector<dof_id_type> _ad_elem_disp_dof_indices;
+  std::vector<Number> _ad_elem_disp_unit_soln;
+  std::vector<Number> _ad_elem_disp_nodal_soln;
 
   mutable bool _calculate_xyz;
   mutable bool _calculate_face_xyz;
@@ -2891,6 +2969,21 @@ protected:
   /// The current reference points on the neighbor element
   std::vector<Point> _current_neighbor_ref_points;
 };
+
+inline const MooseArray<ADReal> &
+Assembly::adCoordTransformation() const
+{
+  // Coord values for non-cartesian coordinate systems are functions of the locations of the
+  // quadrature points in physical space. We also have no way of knowing whether this was called
+  // from a volumetric or face object so we should set both volumetric and face xyz to true
+  _calculate_xyz = true;
+  _calculate_face_xyz = true;
+  _need_ad_volume_map = true;
+  _need_ad_face_map = true;
+
+  _calculate_ad_coord = true;
+  return _ad_coord;
+}
 
 template <typename OutputType>
 const typename OutputTools<OutputType>::VariablePhiValue &
@@ -3038,6 +3131,7 @@ template <>
 inline const ADTemplateVariablePhiGradient<RealVectorValue> &
 Assembly::adGradPhi<RealVectorValue>(const MooseVariableFE<RealVectorValue> & v) const
 {
+  _need_ad_grad_phi = true;
   return _ad_vector_grad_phi_data.at(v.feType());
 }
 
@@ -3056,7 +3150,10 @@ Assembly::cacheResiduals(const Residuals & residuals,
   if (!computingResidual() || vector_tags.empty())
     return;
 
-  if (residuals.size() == 1)
+  // A single row needs no constraining unless its dof is constrained (e.g. by a periodic boundary,
+  // a hanging node, or a user constraint), in which case its residual must be distributed to the
+  // constraining dofs
+  if (residuals.size() == 1 && !_dof_map.is_constrained_dof(input_row_indices[0]))
   {
     // No constraining is required. (This is likely a finite volume computation if we only have a
     // single dof)
@@ -3110,7 +3207,13 @@ Assembly::cacheJacobian(const Residuals & residuals,
   if (!computingJacobian() || matrix_tags.empty())
     return;
 
-  if (residuals.size() == 1)
+  // A single row needs no constraining unless its dof or one of its column dofs is constrained, in
+  // which case its entries must be distributed to the constraining rows and columns
+  const auto & single_row_dofs = residuals[0].derivatives().nude_indices();
+  if (residuals.size() == 1 && !_dof_map.is_constrained_dof(input_row_indices[0]) &&
+      std::none_of(single_row_dofs.begin(),
+                   single_row_dofs.end(),
+                   [this](const auto dof) { return _dof_map.is_constrained_dof(dof); }))
   {
     // No constraining is required. (This is likely a finite volume computation if we only have a
     // single dof)

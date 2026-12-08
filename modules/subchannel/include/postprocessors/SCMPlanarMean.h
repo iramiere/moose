@@ -22,7 +22,7 @@ public:
   SCMPlanarMean(const InputParameters & params);
   virtual void initialize() override {}
   virtual void execute() override;
-  virtual void finalize() override {}
+  virtual void finalize() override;
   virtual Real getValue() const override;
 
 protected:
@@ -32,6 +32,10 @@ protected:
   AuxVariableName const & _variable;
   /// axial location [m]
   const Real & _height;
+  /// axial cell containing the height
+  unsigned int _iz;
+  /// linear interpolation weight of the height within the axial cell
+  Real _weight;
   /// average value we want to calculate
   Real _mean_value;
 };

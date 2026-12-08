@@ -112,6 +112,10 @@ ComputeUserObjectsThread::subdomainChanged()
   querySubdomain(Interfaces::ElementUserObject, _element_objs);
   querySubdomain(Interfaces::ShapeElementUserObject, _shape_element_objs);
   querySubdomain(Interfaces::DomainUserObject, _domain_objs);
+  _internal_side_domain_objs.clear();
+  for (auto * uo : _domain_objs)
+    if (uo->executesOnInternalSides())
+      _internal_side_domain_objs.push_back(uo);
 }
 
 void
@@ -203,7 +207,7 @@ ComputeUserObjectsThread::getInternalSideMaterialReinitCache(
     return cache;
 
   std::vector<const MaterialPropertyInterface *> material_consumers;
-  material_consumers.reserve(_internal_side_objs.size() + _domain_objs.size());
+  material_consumers.reserve(_internal_side_objs.size() + _internal_side_domain_objs.size());
   const auto add_material_consumer = [&material_consumers](const auto * const object)
   {
     if (const auto * const consumer = dynamic_cast<const MaterialPropertyInterface *>(object))
@@ -214,7 +218,7 @@ ComputeUserObjectsThread::getInternalSideMaterialReinitCache(
     if (!uo->blockRestricted() || uo->hasBlocks(neighbor_subdomain_id))
       add_material_consumer(uo);
 
-  for (const auto * const uo : _domain_objs)
+  for (const auto * const uo : _internal_side_domain_objs)
     if (!uo->blockRestricted() || uo->hasBlocks(neighbor_subdomain_id))
       add_material_consumer(uo);
 
@@ -294,7 +298,19 @@ ComputeUserObjectsThread::onBoundary(const Elem * elem,
 {
   std::vector<UserObject *> userobjs;
   queryBoundary(Interfaces::SideUserObject, bnd_id, userobjs);
-  if (userobjs.size() == 0 && _domain_objs.size() == 0)
+
+  const bool is_external_side = !elem->neighbor_ptr(side);
+  bool has_domain_objs = false;
+  // we need to check all domain user objects because if the boundary is included as an interface
+  // boundary, it will be handled by onInterface
+  for (const auto * const domain_uo : _domain_objs)
+    if (domain_uo->shouldExecuteOnBoundary(is_external_side))
+    {
+      has_domain_objs = true;
+      break;
+    }
+
+  if (userobjs.size() == 0 && !has_domain_objs)
     return;
 
   _fe_problem.reinitElemFace(elem, side, _tid);
@@ -319,10 +335,11 @@ ComputeUserObjectsThread::onBoundary(const Elem * elem,
     uo->execute();
 
   for (auto & uo : _domain_objs)
-  {
-    uo->preExecuteOnBoundary();
-    uo->executeOnBoundary();
-  }
+    if (uo->shouldExecuteOnBoundary(is_external_side))
+    {
+      uo->preExecuteOnBoundary();
+      uo->executeOnBoundary();
+    }
 
   // UserObject Jacobians
   std::vector<ShapeSideUserObject *> shapers;
@@ -350,7 +367,7 @@ ComputeUserObjectsThread::onInternalSide(const Elem * elem, unsigned int side)
   // Pointer to the neighbor we are currently working on.
   const Elem * neighbor = elem->neighbor_ptr(side);
 
-  if (_internal_side_objs.size() == 0 && _domain_objs.size() == 0)
+  if (_internal_side_objs.size() == 0 && _internal_side_domain_objs.size() == 0)
     return;
 
   _fe_problem.prepareFace(elem, _tid);
@@ -372,7 +389,7 @@ ComputeUserObjectsThread::onInternalSide(const Elem * elem, unsigned int side)
     if (!uo->blockRestricted() || uo->hasBlocks(neighbor->subdomain_id()))
       uo->execute();
 
-  for (auto & uo : _domain_objs)
+  for (auto & uo : _internal_side_domain_objs)
     if (!uo->blockRestricted() || uo->hasBlocks(neighbor->subdomain_id()))
     {
       uo->preExecuteOnInternalSide();

@@ -329,6 +329,7 @@ addActionTypes(Syntax & syntax)
   registerTask("resolve_optional_materials", true);
   registerTask("check_integrity_early", true);
   registerTask("check_integrity_early_physics", false);
+  registerTask("flush_shared_physics_variables", false);
   registerTask("setup_quadrature", true);
   registerTask("create_tagged_matrices", true);
 
@@ -432,6 +433,7 @@ addActionTypes(Syntax & syntax)
                            "(add_aux_variable, add_variable, add_elemental_field_variable,"
                            " add_external_aux_variables)"
                            "(add_variables_physics)" // physics can skip adding variables if they already exist
+                           "(flush_shared_physics_variables)" // adds the variables that Physics requested to share
                            "(add_mortar_variable)"
                            "(setup_variable_complete)"
                            "(check_integrity_early_physics)"  // checks that systems and variables are consistent
@@ -549,6 +551,7 @@ addActionTypes(Syntax & syntax)
   addTaskDependency("add_mfem_weak_forms", "add_elemental_field_variable");
   addTaskDependency("add_mfem_weak_forms", "add_kernel");
   addTaskDependency("add_mfem_weak_forms", "add_bc");
+  addTaskDependency("add_mfem_weak_forms", "add_constraint");
   addTaskDependency("add_mfem_weak_forms", "add_mfem_complex_kernel_components");
   addTaskDependency("add_mfem_weak_forms", "add_mfem_complex_bc_components");
   addTaskDependency("add_mfem_weak_forms", "add_mfem_fespace_hierarchies");
@@ -691,6 +694,8 @@ associateSyntaxInner(Syntax & syntax, ActionFactory & /*action_factory*/)
   registerSyntax("BatchMeshGeneratorAction", "Mesh/BatchMeshGeneratorAction/*");
   registerSyntax("ElementIDOutputAction", "Mesh");
   syntax.registerSyntaxType("Mesh/*", "MeshGeneratorName");
+
+  registerSyntax("CSGAction", "ConstructiveSolidGeometry");
 
   registerSyntax("AddFunctionAction", "Functions/*");
   syntax.registerSyntaxType("Functions/*", "FunctionName");
@@ -850,10 +855,6 @@ associateSyntaxInner(Syntax & syntax, ActionFactory & /*action_factory*/)
   // Transfers
   registerSyntax("AddTransferAction", "Transfers/*");
 
-  // Material derivative test
-  registerSyntaxTask("EmptyAction", "Debug/MaterialDerivativeTest", "no_action"); // placeholder
-  registerSyntax("MaterialDerivativeTestAction", "Debug/MaterialDerivativeTest/*");
-
   registerSyntax("ProjectedStatefulMaterialStorageAction", "ProjectedStatefulMaterialStorage/*");
 
   // Application Block System
@@ -864,6 +865,7 @@ associateSyntaxInner(Syntax & syntax, ActionFactory & /*action_factory*/)
   syntax.registerSyntaxType("WeakForms/*", "MFEMWeakFormName");
   syntax.registerSyntaxType("Kernels/*", "MFEMKernelName");
   syntax.registerSyntaxType("BCs/*", "MFEMBoundaryConditionName");
+  syntax.registerSyntaxType("Constraints/*", "MFEMConstraintName");
   registerSyntaxTask("AddMFEMSubMeshAction", "SubMeshes/*", "add_mfem_submeshes");
   registerSyntaxTask("AddMFEMFESpaceAction", "FESpaces/*", "add_mfem_fespaces");
   registerSyntaxTask(

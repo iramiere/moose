@@ -53,26 +53,32 @@ P_out = 2.0e5 # Pa
   compute_density = true
   compute_viscosity = true
   compute_power = true
-  P_tol = 1.0e-4
-  T_tol = 1.0e-4
+  # Tight enough that the outer iteration reaches the converged solution: tightening further to 1e-8
+  # moves the thermocouple temperatures by 4e-7, while 1e-4 stopped up to 4e-4 away from it, at a
+  # point that depended on the crossflow relaxation
+  P_tol = 1.0e-6
+  T_tol = 1.0e-6
+  # Fewer coupled-solve retries than the default of 0.1 at these tolerances (33 against 72), and the
+  # default does not converge at 1e-8
+  crossflow_equation_relaxation = 0.5
   implicit = true
   segregated = false
   verbose_subchannel = true
   interpolation_scheme = exponential
   pin_HTC_closure = 'Dittus-Boelter'
   # friction model
-  friction_closure = 'cheng'
+  friction_closure = 'Chen'
   full_output = true
-  mixing_closure = 'cheng_todreas'
+  mixing_closure = 'Chen_Todreas'
 
 []
 
 [SCMClosures]
-  [cheng]
-    type = SCMFrictionUpgradedChengTodreas
+  [Chen]
+    type = SCMFrictionChenTodreas
   []
-  [cheng_todreas]
-    type = SCMMixingChengTodreas
+  [Chen_Todreas]
+    type = SCMMixingChenTodreas
     CT = 2.0
   []
   [Dittus-Boelter]

@@ -134,7 +134,10 @@ RenameBlockGenerator::RenameBlockGenerator(const InputParameters & parameters)
   }
 
   if (_old_block.size() != _new_block.size())
-    paramError(new_block_param_name, "Must be the same length as '", _old_block_param_name, "'");
+    paramError(new_block_param_name,
+               "Length (" + std::to_string(_new_block.size()) + ") must be the same length as '",
+               _old_block_param_name,
+               "' (" + std::to_string(_old_block.size()) + ")");
 }
 
 std::unique_ptr<MeshBase>
@@ -294,6 +297,8 @@ RenameBlockGenerator::generate()
   for (const auto & pair : new_names)
     mesh->set_subdomain_name(pair.first, pair.second);
 
-  mesh->unset_is_prepared();
+  // Only the subdomain ids of the elements and the subdomain names were modified
+  mesh->unset_has_cached_elem_data();
+  mesh->unset_has_synched_subdomain_name_map();
   return dynamic_pointer_cast<MeshBase>(mesh);
 }

@@ -29,10 +29,10 @@
     boundary = 1
     coefficient = 1.0
   []
-  [bottom]
+  [front]
     type = MFEMScalarDirichletBC
     variable = transfer_var
-    boundary = 2
+    boundary = 6
   []
 []
 
@@ -51,8 +51,8 @@
   [main]
     type = MFEMHypreGMRES
     preconditioner = boomeramg
-    l_tol = 1e-16
-    l_max_its = 1000
+    l_tol = 1e-12
+    l_max_its = 100
   []
 []
 
@@ -63,7 +63,7 @@
 [VectorPostprocessors]
   [line_sample]
     type = MFEMVariableLineValueSampler
-    variable = 'transfer_var'
+    variables = 'transfer_var'
     start_point = '0 0 0'
     end_point = '1 1 0.1'
     num_points = 101

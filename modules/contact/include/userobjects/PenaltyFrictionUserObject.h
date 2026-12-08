@@ -33,6 +33,7 @@ public:
   virtual void initialize() override;
   virtual void finalize() override;
   virtual void reinit() override;
+  virtual ADReal nodalTangentialPressure(const Node & node, unsigned int direction) const override;
   virtual void timestepSetup() override;
 
   virtual Real getFrictionalContactPressure(const Node * const node,
@@ -48,6 +49,51 @@ public:
   virtual void updateAugmentedLagrangianMultipliers() override;
 
 protected:
+  /**
+   * Find a lower-dimensional secondary element containing a node
+   * @param node Secondary node
+   * @return The element and the node's local index in it
+   */
+  std::pair<const Elem *, unsigned int> secondaryElemAndNode(const Node & node) const;
+
+  /**
+   * Component of a Cartesian vector along one of a secondary node's tangent directions. With
+   * \p is_ad, the tangent carries the nodal-normal derivatives when they are being recorded.
+   * @param elem Lower-dimensional secondary element containing the node
+   * @param node_index Local index of the node in \p elem
+   * @param vector Cartesian vector
+   * @param direction Tangent direction, 0 or 1
+   */
+  template <bool is_ad>
+  GenericReal<is_ad> tangentialComponent(const Elem & elem,
+                                         unsigned int node_index,
+                                         const GenericRealVectorValue<is_ad> & vector,
+                                         unsigned int direction) const;
+
+  /**
+   * Cartesian vector from its components along a secondary node's two tangent directions
+   * @param elem Lower-dimensional secondary element containing the node
+   * @param node_index Local index of the node in \p elem
+   * @param components Components along the first and second tangent directions
+   */
+  template <bool is_ad>
+  GenericRealVectorValue<is_ad>
+  tangentialVector(const Elem & elem,
+                   unsigned int node_index,
+                   const GenericTwoVector<GenericReal<is_ad>> & components) const;
+
+  /**
+   * Projection of a Cartesian vector onto a secondary node's current tangent plane
+   * @param elem Lower-dimensional secondary element containing the node
+   * @param node_index Local index of the node in \p elem
+   * @param vector Cartesian vector
+   */
+  template <bool is_ad>
+  GenericRealVectorValue<is_ad>
+  tangentialProjection(const Elem & elem,
+                       unsigned int node_index,
+                       const GenericRealVectorValue<is_ad> & vector) const;
+
   virtual const VariableTestValue & test() const override;
   virtual bool constrainedByOwner() const override { return false; }
 
@@ -63,14 +109,18 @@ protected:
   /// The friction coefficient
   const Real _friction_coefficient;
 
-  /// Map from degree of freedom to current and old step slip
-  std::unordered_map<const DofObject *, std::pair<TwoVector, TwoVector>> _dof_to_step_slip;
+  // The maps below are keyed by node id so that they can be stored as restartable data. Recovery
+  // must restore their keys as well as their values: the augmented Lagrange updates loop over every
+  // node a map holds, including nodes that were in contact only in earlier timesteps.
 
-  /// Map from degree of freedom to current and old accumulated slip
-  std::unordered_map<const DofObject *, std::pair<TwoVector, TwoVector>> _dof_to_accumulated_slip;
+  /// Map from node id to current and old Cartesian step slip
+  std::unordered_map<dof_id_type, std::pair<RealVectorValue, RealVectorValue>> & _dof_to_step_slip;
 
-  /// Map from degree of freedom to current and old tangential traction
-  std::unordered_map<const DofObject *, std::pair<ADTwoVector, TwoVector>>
+  /// Map from node id to current and old accumulated slip
+  std::unordered_map<dof_id_type, std::pair<TwoVector, TwoVector>> & _dof_to_accumulated_slip;
+
+  /// Map from node id to current and old Cartesian tangential traction
+  std::unordered_map<dof_id_type, std::pair<ADRealVectorValue, RealVectorValue>> &
       _dof_to_tangential_traction;
 
   /// The first frictional contact pressure on the mortar segment quadrature points
@@ -79,11 +129,15 @@ protected:
   /// The second frictional contact pressure on the mortar segment quadrature points
   ADVariableValue _frictional_contact_traction_two;
 
-  /// Map from degree of freedom to augmented lagrange multiplier
-  std::unordered_map<const DofObject *, TwoVector> _dof_to_frictional_lagrange_multipliers;
+  /// Map from node id to the tangential traction components in the nodal tangent frame, set by
+  /// reinit() for the nodes of the current mortar segment
+  std::unordered_map<dof_id_type, std::array<ADReal, 2>> _dof_to_local_tangential_traction;
 
-  /// Map from degree of freedom to local friction penalty value
-  std::unordered_map<const DofObject *, Real> _dof_to_local_penalty_friction;
+  /// Map from node id to Cartesian augmented Lagrange multiplier increment
+  std::unordered_map<dof_id_type, RealVectorValue> & _dof_to_frictional_lagrange_multipliers;
+
+  /// Map from node id to local friction penalty value
+  std::unordered_map<dof_id_type, Real> & _dof_to_local_penalty_friction;
 
   /// Penalty growth factor for augmented Lagrange
   const Real _penalty_multiplier_friction;
@@ -91,21 +145,18 @@ protected:
   /// The adaptivity method for the penalty factor at augmentations
   const enum class AdaptivityFrictionalPenalty { SIMPLE, FRICTION_LIMIT } _adaptivity_friction;
 
-  /// Tolerance to avoid NaN/Inf in automatic differentiation operations.
-  const Real _epsilon_tolerance;
-
   /// The timestep index at which the accumulated slip and tangential traction history were last
   /// advanced. Used to detect a retried timestep (e.g. from --test-restep or a rejected step),
   /// since timestepSetup() runs once per time step attempt rather than once per accepted step.
   int & _t_step_old_friction;
 
   ///@{ Frictional state at the start of the current timestep, restored when it is retried
-  std::unordered_map<const DofObject *, std::pair<TwoVector, TwoVector>> _dof_to_step_slip_start;
-  std::unordered_map<const DofObject *, std::pair<TwoVector, TwoVector>>
-      _dof_to_accumulated_slip_start;
-  std::unordered_map<const DofObject *, std::pair<ADTwoVector, TwoVector>>
+  std::unordered_map<dof_id_type, std::pair<RealVectorValue, RealVectorValue>>
+      _dof_to_step_slip_start;
+  std::unordered_map<dof_id_type, std::pair<TwoVector, TwoVector>> _dof_to_accumulated_slip_start;
+  std::unordered_map<dof_id_type, std::pair<ADRealVectorValue, RealVectorValue>>
       _dof_to_tangential_traction_start;
-  std::unordered_map<const DofObject *, TwoVector> _dof_to_frictional_lagrange_multipliers_start;
-  std::unordered_map<const DofObject *, Real> _dof_to_local_penalty_friction_start;
+  std::unordered_map<dof_id_type, RealVectorValue> _dof_to_frictional_lagrange_multipliers_start;
+  std::unordered_map<dof_id_type, Real> _dof_to_local_penalty_friction_start;
   ///@}
 };

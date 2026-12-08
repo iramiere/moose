@@ -21,9 +21,14 @@
 #include "libmesh/equation_systems.h"
 #include "libmesh/elem.h"
 #include "libmesh/int_range.h"
+#include "libmesh/vector_value.h"
+
+#include "metaphysicl/raw_type.h"
 
 // C++ includes
 #include <array>
+#include <cmath>
+#include <functional>
 #include <optional>
 #include <set>
 #include <memory>
@@ -38,6 +43,79 @@ using libMesh::CompareDofObjectsByID;
 
 typedef boundary_id_type BoundaryID;
 typedef subdomain_id_type SubdomainID;
+
+namespace Moose
+{
+namespace Mortar
+{
+/**
+ * Construct the two tangent vectors used by mortar from a unit normal. The template keeps the
+ * Real-valued and AD contact geometry on the same Householder chart and therefore gives them
+ * identical values.
+ *
+ * The returned vectors are the reflections of two Cartesian basis vectors, so together with the
+ * normal they form an orthonormal frame everywhere, including the singular pole of the primary
+ * chart. Callers may use them directly and must not renormalize.
+ * See Lopes, Silva, and Ambrosio, Computer-Aided Design 45(3), 2013, pp. 683-694.
+ */
+template <typename Vector>
+std::array<Vector, 2>
+householderTangents(const Vector & normal)
+{
+  mooseAssert(MooseUtils::absoluteFuzzyEqual(MetaPhysicL::raw_value(normal.norm()), 1),
+              "The input nodal normal should have unity norm");
+
+  const Vector h_vector(normal(0) + 1.0, normal(1), normal(2));
+
+  // The h = n + e_x chart is singular at (-1, 0, 0), where the complementary h2 = n - e_x chart
+  // is regular. The h2 frame has determinant -1, so negating its second tangent gives the same
+  // positive orientation as the primary chart. At the pole, the frame is
+  // {(0, 1, 0), (0, 0, -1)} with nonzero derivatives.
+  if (std::abs(MetaPhysicL::raw_value(h_vector(0))) < TOLERANCE)
+  {
+    const Vector h2_vector(normal(0) - 1.0, normal(1), normal(2));
+    const auto h2_squared = h2_vector.norm_sq();
+    return {{Vector(-2.0 * h2_vector(0) * h2_vector(1) / h2_squared,
+                    1.0 - 2.0 * h2_vector(1) * h2_vector(1) / h2_squared,
+                    -2.0 * h2_vector(1) * h2_vector(2) / h2_squared),
+             Vector(2.0 * h2_vector(0) * h2_vector(2) / h2_squared,
+                    2.0 * h2_vector(1) * h2_vector(2) / h2_squared,
+                    2.0 * h2_vector(2) * h2_vector(2) / h2_squared - 1.0)}};
+  }
+
+  // The squared norm avoids propagating derivatives through a square root.
+  const auto h_squared = h_vector.norm_sq();
+  return {{Vector(-2.0 * h_vector(0) * h_vector(1) / h_squared,
+                  1.0 - 2.0 * h_vector(1) * h_vector(1) / h_squared,
+                  -2.0 * h_vector(1) * h_vector(2) / h_squared),
+           Vector(-2.0 * h_vector(0) * h_vector(2) / h_squared,
+                  -2.0 * h_vector(1) * h_vector(2) / h_squared,
+                  1.0 - 2.0 * h_vector(2) * h_vector(2) / h_squared)}};
+}
+
+/**
+ * Construct the two tangent vectors used by mortar from a unit normal on a \p dim dimensional
+ * mesh.
+ *
+ * In 2D the first tangent is e_z x n and the second is e_z, as in Gitterle, Popp, Gee, and Wall,
+ * Int. J. Numer. Meth. Engng. 84(5), 2010, pp. 543-571, eq. (37). This frame is smooth for every
+ * in-plane normal, whereas householderTangents() switches charts near n = (-1, 0, 0) and flips the
+ * sign of both tangents there. Away from that pole the two constructions coincide. Tangential
+ * Lagrange multipliers are stored in this frame, so a sign flip would reverse their meaning during
+ * a nonlinear solve. In 3D every frame built from the normal alone has a discontinuity somewhere,
+ * and householderTangents() is used.
+ */
+template <typename Vector>
+std::array<Vector, 2>
+nodalTangents(const Vector & normal, const unsigned int dim)
+{
+  if (dim == 2)
+    return {{Vector(-normal(1), normal(0), 0.0), Vector(0.0, 0.0, 1.0)}};
+
+  return householderTangents(normal);
+}
+}
+}
 
 /**
  * Parent-face reference coordinates associated with the vertices of one triangular mortar segment.
@@ -221,6 +299,16 @@ public:
   getNodalTangents(const Elem & secondary_elem) const;
 
   /**
+   * Build the normalized JxW-weighted secondary nodal normals from AD nodal coordinates.
+   *
+   * The coordinate functor adds displacement derivatives to each node's current coordinates, so the
+   * stored normal values and their derivatives use the same geometry state.
+   */
+  void
+  computeADNodalNormals(const std::function<ADPoint(const Node &)> & coordinate,
+                        std::unordered_map<const Node *, ADRealVectorValue> & nodal_normals) const;
+
+  /**
    * Compute on-the-fly mapping from secondary interior parent nodes to lower dimensional nodes
    * @return The map from secondary interior parent nodes to lower dimensional nodes
    */
@@ -237,6 +325,12 @@ public:
   getPrimaryIpToLowerElementMap(const Elem & primary_elem,
                                 const Elem & primary_elem_ip,
                                 const Elem & lower_secondary_elem) const;
+
+  /**
+   * @return The interior parent of a lower-dimensional primary element, or the element itself if
+   * it has no interior parent, e.g. when the primary side is a rigid surface mesh
+   */
+  static const Elem & primaryInteriorParentOrSelf(const Elem & lower_primary_elem);
 
   /**
    * Compute the normals at given reference points on a secondary element
@@ -295,6 +389,16 @@ public:
   {
     return _mortar_interface_coupling;
   }
+
+  /**
+   * Request that every process receive the mortar interface couplings of the nonlocal secondary
+   * lower-dimensional elements that point-neighbor ghosting reads for its local elements: the
+   * point neighbors of its local secondary elements and of the secondary elements coupled to its
+   * local elements. Consumers that apply a node's constraint on every process contributing to it,
+   * rather than only on the node's owner, need these couplings to preallocate the rows of their
+   * local elements.
+   */
+  void requestNonlocalSecondaryCouplings() { _nonlocal_secondary_couplings = true; }
 
   /**
    * @return The primary-secondary boundary ID pair
@@ -368,9 +472,11 @@ public:
   const std::set<SubdomainID> & secondaryIPSubIDs() const { return _secondary_ip_sub_ids; }
 
   /**
-   * @return All the primary interior parent subdomain IDs associated with the mortar mesh
+   * @return All the subdomain IDs of the primary interior associated with the mortar mesh: those of
+   * the primary interior parents, and those of primary elements without an interior parent, which
+   * represent their own interior (e.g. a rigid surface)
    */
-  const std::set<SubdomainID> & primaryIPSubIDs() const { return _primary_ip_sub_ids; }
+  const std::set<SubdomainID> & primaryInternalSubIDs() const { return _primary_internal_sub_ids; }
 
   /**
    * @return Map from node id to secondary lower-d element pointer
@@ -491,7 +597,7 @@ private:
   /// Map from full dimensional secondary element id to lower dimensional secondary element
   std::unordered_map<dof_id_type, const Elem *> _secondary_element_to_secondary_lowerd_element;
 
-  // List of inactive lagrange multiplier nodes (for nodal variables)
+  /// List of inactive lagrange multiplier nodes owned by this processor (for nodal variables)
   std::unordered_set<const Node *> _inactive_local_lm_nodes;
 
   /// List of inactive lagrange multiplier nodes (for elemental variables)
@@ -506,8 +612,9 @@ private:
   /// All the secondary interior parent subdomain IDs associated with the mortar mesh
   std::set<SubdomainID> _secondary_ip_sub_ids;
 
-  /// All the primary interior parent subdomain IDs associated with the mortar mesh
-  std::set<SubdomainID> _primary_ip_sub_ids;
+  /// All the subdomain IDs of the primary interior associated with the mortar mesh (see
+  /// primaryInternalSubIDs())
+  std::set<SubdomainID> _primary_internal_sub_ids;
 
   /**
    * Helper function responsible for projecting secondary nodes
@@ -522,12 +629,6 @@ private:
    */
   void projectPrimaryNodesSinglePair(SubdomainID lower_dimensional_primary_subdomain_id,
                                      SubdomainID lower_dimensional_secondary_subdomain_id);
-
-  /**
-   * Householder orthogonalization procedure to obtain proper basis for tangent and binormal vectors
-   */
-  void
-  householderOrthogolization(const Point & normal, Point & tangent_one, Point & tangent_two) const;
 
   /**
    * Process aligned nodes
@@ -552,6 +653,10 @@ private:
 
   /// Whether the mortar segment mesh is distributed
   const bool _distributed;
+
+  /// Whether buildCouplingInformation() also gathers the couplings of nonlocal secondary
+  /// lower-dimensional elements
+  bool _nonlocal_secondary_couplings = false;
 
   /// Newton solve tolerance for node projections
   Real _newton_tolerance = 1e-12;

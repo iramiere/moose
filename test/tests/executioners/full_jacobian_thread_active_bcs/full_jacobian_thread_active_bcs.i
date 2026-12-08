@@ -5,44 +5,46 @@
 []
 
 [Variables]
-  [./u]
-  [../]
+  [u]
+  []
 []
 
 [ICs]
-  [./ic]
+  [ic]
     type = ConstantIC
     variable = u
     value = 1
-  [../]
+  []
 []
 
 [Kernels]
-  [./diff]
+  [diff]
     type = Diffusion
     variable = u
-  [../]
+  []
 []
 
 [BCs]
-  [./left]
+  [left]
     type = RobinBC
     variable = u
     boundary = left
     enable = false
-  [../]
-  [./right]
+    coefficient = 2
+  []
+  [right]
     type = RobinBC
     variable = u
     boundary = right
-  [../]
+    coefficient = 2
+  []
 []
 
 [Preconditioning]
-  [./pc]
+  [pc]
     type = SMP
     full = true
-  [../]
+  []
 []
 
 [Executioner]

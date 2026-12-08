@@ -561,11 +561,11 @@ public:
    * parameters exist
    * in the input file:
    *   e.g.
-   *   [./foo]
+   *   [foo]
    *     ...
    *     some_base = base_
    *     some_num  = 5
-   *   [../]
+   *   []
    *
    *   # The coupling parameter will be passed this vector: "base_0 base_1 base_2 base_3 base_4"
    */
@@ -1265,6 +1265,14 @@ public:
    */
   std::string varName(const std::string & var_param_name,
                       const std::string & moose_object_with_var_param_name) const;
+
+  /**
+   * Determine which parameter specifies the variable(s) of an object. Kokkos objects can operate on
+   * either a single variable through 'variable' or multiple variables through 'variables', while
+   * all other objects always use 'variable'
+   * @returns The name of the variable parameter, which is either 'variable' or 'variables'
+   */
+  std::string varParamName() const;
 
   /**
    * Rename a parameter and provide a new documentation string
