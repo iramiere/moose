@@ -1,6 +1,6 @@
-# This example aims to replicate the test cas "Single-block thermomechanics example" 
+# This example aims to replicate the test cas "Single-block thermomechanics example" with two ways coupling
 # of the paper 'Evaluation of coupling approaches for thermomechanical simulations'
-# S.R. Novascone∗, B.W. Spencer, J.D. Hales, R.L. Williamson
+# S.R. Novascone, B.W. Spencer, J.D. Hales, R.L. Williamson
 # NED 2015
 
 [Mesh]
@@ -79,19 +79,19 @@
     boundary = left 
     function = temperature_ramp
   []
-  [fix_disp_x] #Displacements in the x-direction are fixed in the center
+  [fix_disp_x] #Displacements in the x-direction are fixed at the left
     type = DirichletBC
     variable = disp_x
     boundary = left
     value = 0
   []
-  [fix_disp_y] #Displacements in the y-direction are fixed in the center
+  [fix_disp_y] #Displacements in the y-direction are fixed on all the boundary 
     type = DirichletBC
     variable = disp_y
     boundary = 'front back top bottom left right'
     value = 0
   []
-  [fix_disp_z] #Displacements in the y-direction are fixed in the center
+  [fix_disp_z] #Displacements in the z-direction are fixed on all the boundary 
     type = DirichletBC
     variable = disp_z
     boundary = 'front back top bottom left right'
@@ -100,7 +100,7 @@
 []
 
 [Materials]
-  [thcond] #Thermal conductivity is set to 5 W/mK
+  [thcond] #Thermal conductivity is set to 1 W/mK
     type = GenericConstantMaterial
     prop_names = 'thermal_conductivity'
     prop_values = 1
@@ -115,8 +115,8 @@
   []
   [thermal_strain]
     type= ComputeThermalExpansionEigenstrain
-    # thermal_expansion_coeff = 1e-5
     thermal_expansion_coeff = 1e-5
+    #thermal_expansion_coeff = 1e-4
     temperature = T
     stress_free_temperature = 100
     eigenstrain_name = thermal_expansion
@@ -126,14 +126,22 @@
 [Executioner]
   type = Transient
   num_steps = 1
+  abort_on_solve_fail = true
   solve_type = PJFNK
+  line_search= none
+  verbose=true
 
-  petsc_options_iname = '-pc_type -pc_hypre_type -ksp_gmres_restart'
-  petsc_options_value = 'hypre boomeramg 101'
+  petsc_options_iname = '-pc_type -pc_hypre_type -pc_hypre_boomeramg_strong_threshold -ksp_gmres_restart'
+  petsc_options_value = 'hypre boomeramg  0.7 101'
+
+  # for reuse Jacobian (with NEWTON solve)
+  #petsc_options_iname = '-pc_type -pc_hypre_type -pc_hypre_boomeramg_strong_threshold -snes_lag_jacobian'
+  #petsc_options_value = 'hypre boomeramg   0.7    -2'
+  
   l_max_its = 30
-  nl_max_its = 10
+  nl_max_its = 50
   nl_rel_tol = 1e-8
-  l_tol = 1e-5
+  l_tol = 1e-12
   l_abs_tol = 1e-15
 
 []

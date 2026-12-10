@@ -88,13 +88,13 @@
     boundary = left
     value = 0
   []
-  [fix_disp_y] #Displacements in the y-direction are fixed on all the boundary (axial displavcement only)
+  [fix_disp_y] #Displacements in the y-direction are fixed on all the boundary (axial displacement only)
     type = DirichletBC
     variable = disp_y
     boundary = 'front back top bottom left right'
     value = 0
   []
-  [fix_disp_z] #Displacements in the z-direction are fixed on all the boundary (axial displavcement only)
+  [fix_disp_z] #Displacements in the z-direction are fixed on all the boundary (axial displacement only)
     type = DirichletBC
     variable = disp_z
     boundary = 'front back top bottom left right'
