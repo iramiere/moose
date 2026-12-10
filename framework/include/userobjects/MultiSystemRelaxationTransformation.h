@@ -17,7 +17,7 @@
  * by the solve loop after every system solve):
  * x_{k+1} = x_k + w (f(x_k) - x_k), with x_k the iterate entering iteration k and f(x_k) its
  * evaluation. The relaxation starts at the multi-system fixed point iteration 'start_iteration'
- * of each time step; earlier iterations are plain Picard updates x_{k+1} = f(x_k).
+ * of each time step; earlier iterations are standard fixed-point updates x_{k+1} = f(x_k).
  */
 class MultiSystemRelaxationTransformation : public GeneralUserObject
 {

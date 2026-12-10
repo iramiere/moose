@@ -26,17 +26,27 @@ MultiSystemSecantTransformation::validParams()
 {
   InputParameters params = GeneralUserObject::validParams();
   params.addClassDescription(
-      "Applies a secant-type acceleration (per-DOF secant, Aitken's dynamic relaxation or "
+      "Applies a secant-type acceleration (per-DOF secant, dynamic relaxation inspired by Aitken "
+      "or "
       "Anderson acceleration with depth 1) to selected variables right after the solve of their "
       "system in each multi-system fixed point iteration.");
   params.addRequiredParam<std::vector<VariableName>>(
-      "variables", "Solver variables to transform. They must all belong to the same solver system.");
+      "variables",
+      "Solver variables to transform. They must all belong to the same solver system.");
   params.addParam<Real>(
       "initial_relaxation_factor",
       1.0,
-      "Relaxation factor w_0 of the first iteration, x + w_0 (f(x) - x), when no secant "
-      "information is available yet. Only used with 'per_dof' and 'aitken'; Anderson uses "
-      "'anderson_mixing' instead");
+      "Static relaxation factor w_0 of the iterations before 'start_iteration', x + w_0 (f(x) - "
+      "x). Only used with 'per_dof' and 'aitken'; Anderson uses 'anderson_mixing' instead");
+  // The secant update needs the iterates of a previous iteration, so it cannot start at iteration 0
+  params.addRangeCheckedParam<unsigned int>(
+      "start_iteration",
+      1,
+      "start_iteration>=1",
+      "Index of the first multi-system fixed point iteration (counted from 0 in each time step) "
+      "at which the secant update is applied. Earlier iterations are static relaxations with "
+      "'initial_relaxation_factor' ('anderson_mixing' for Anderson), and the "
+      "first secant update uses the iterates of the preceding iteration.");
   // The mixing (damping) parameter of Anderson acceleration is taken in (0, 1], 1 being the
   // undamped update (Walker and Ni, SIAM J. Numer. Anal. 49(4), 2011; Evans et al., SIAM J.
   // Numer. Anal. 58(1), 2020)
@@ -44,8 +54,10 @@ MultiSystemSecantTransformation::validParams()
       "anderson_mixing",
       1.0,
       "anderson_mixing>0 & anderson_mixing<=1",
-      "Mixing parameter beta of the Anderson acceleration, applied at every iteration "
-      "including the first one (only used with method = anderson)");
+      "Mixing parameter beta of the Anderson acceleration (only used with method = anderson). "
+      "Before 'start_iteration', the Anderson coefficient is zero and beta is a static "
+      "relaxation factor; afterwards, beta relaxes between the Anderson combination of the last "
+      "two iterates and the same combination of their images by the fixed point map");
   MooseEnum method("per_dof aitken anderson", "per_dof");
   params.addParam<MooseEnum>(
       "method",
@@ -59,7 +71,7 @@ MultiSystemSecantTransformation::validParams()
       "aitken_formula",
       aitken_formula,
       "Formula of the Aitken relaxation factor (only used with method = aitken). "
-      "With dx = x_k - x_{k-1} and dr = r_k - r_{k-1}: 'recursive' is the Irons-Tuck formula "
+      "With dx = x_k - x_{k-1} and dr = r_k - r_{k-1}: 'recursive' is "
       "w_k = -w_{k-1} r_{k-1}.dr / |dr|^2, which relies on the previous factor; "
       "'crossed_secant' is its non-recursive form w_k = -dx.dr / |dr|^2, which only uses the "
       "last two iterates and is therefore independent of how x_k was obtained");
@@ -78,13 +90,13 @@ MultiSystemSecantTransformation::validParams()
   return params;
 }
 
-MultiSystemSecantTransformation::MultiSystemSecantTransformation(
-    const InputParameters & parameters)
+MultiSystemSecantTransformation::MultiSystemSecantTransformation(const InputParameters & parameters)
   : GeneralUserObject(parameters),
     _sys(_fe_problem.getVariable(0, getParam<std::vector<VariableName>>("variables")[0]).sys()),
     _var_names(getParam<std::vector<VariableName>>("variables")),
     _initial_relaxation_factor(getParam<Real>("initial_relaxation_factor")),
     _anderson_mixing(getParam<Real>("anderson_mixing")),
+    _start_iteration(getParam<unsigned int>("start_iteration")),
     _verbose(getParam<bool>("verbose")),
     _method(getParam<MooseEnum>("method").getEnum<Method>()),
     _aitken_formula(getParam<MooseEnum>("aitken_formula").getEnum<AitkenFormula>()),
@@ -168,6 +180,10 @@ MultiSystemSecantTransformation::execute()
   _x_prev.get(_dofs, x_km1);
   _f_prev.get(_dofs, f_km1);
 
+  // Before the start iteration, the update is a static relaxation whose iterates are recorded for
+  // the first secant update
+  const bool secant = _num_its >= _start_iteration;
+
   std::vector<Number> new_values(_dofs.size());
   // Coefficients of the update, for output
   std::ostringstream coefficients;
@@ -179,11 +195,11 @@ MultiSystemSecantTransformation::execute()
     for (const auto i : index_range(_dofs))
     {
       // Scalar secant step x_{k+1} = x_k + s r_k with s = -dx / dr. Two evaluations are needed
-      // for the slope, so the first iteration is a Picard step with w_0. A null dr falls back
-      // to a plain Picard step (s = 1)
+      // for the slope, so the iterations before the start iteration are relaxed with w_0. A null
+      // dr falls back to a standard fixed-point step (s = 1)
       const Real r_k = f_k[i] - x_k[i];
-      Real step = _num_its == 0 ? _initial_relaxation_factor : 1.0;
-      if (_num_its > 0)
+      Real step = secant ? 1.0 : _initial_relaxation_factor;
+      if (secant)
       {
         const Real dr = r_k - (f_km1[i] - x_km1[i]);
         if (!MooseUtils::absoluteFuzzyEqual(dr, 0))
@@ -202,7 +218,7 @@ MultiSystemSecantTransformation::execute()
     // Global (all DOFs) scalar products needed by the vector secant methods, with
     // r = f(x) - x, dx = x_k - x_{k-1}, dr = r_k - r_{k-1}
     Real dr_dr = 0, dx_dr = 0, rkm1_dr = 0, rk_dr = 0, scale = 0;
-    if (_num_its > 0)
+    if (secant)
     {
       for (const auto i : index_range(_dofs))
       {
@@ -226,11 +242,13 @@ MultiSystemSecantTransformation::execute()
     }
     // The residual difference is considered null when it is at round-off level
     const Real eps = std::numeric_limits<Real>::epsilon();
-    const bool dr_ok = _num_its > 0 && dr_dr > eps * eps * scale;
+    const bool dr_ok = secant && dr_dr > eps * eps * scale;
 
     if (_method == Method::AITKEN)
     {
-      if (_num_its == 0)
+      // Keeping w_0 before the start iteration also makes it the previous factor w_{k-1} of the
+      // first recursive update, consistently with dx = w_0 r_{k-1}
+      if (!secant)
         _aitken_factor = _initial_relaxation_factor;
       else if (dr_ok)
       {
@@ -250,7 +268,9 @@ MultiSystemSecantTransformation::execute()
       // Anderson acceleration with m = 1 and mixing parameter beta:
       // gamma = argmin |r_k - gamma dr| = r_k.dr / |dr|^2
       // x_{k+1} = x_k + beta r_k - gamma (dx + beta dr)
-      // The first iteration (AA(0)) and a degenerate dr (gamma = 0) are Picard steps with beta
+      // which is x_{k+1} = (1 - beta) xbar + beta fbar with xbar = x_k - gamma dx and
+      // fbar = f(x_k) - gamma (f(x_k) - f(x_{k-1})). Before the start iteration (AA(0)) and for a
+      // degenerate dr, gamma = 0, so beta is a static relaxation factor of x_k
       const Real beta = _anderson_mixing;
       const Real gamma = dr_ok ? rk_dr / dr_dr : 0.0;
       for (const auto i : index_range(_dofs))
@@ -266,9 +286,9 @@ MultiSystemSecantTransformation::execute()
 
   if (_verbose)
   {
-    // Effective relaxation factor: projection of the update on the Picard direction r_k. It
-    // equals the relaxation factor w_k whenever the update is parallel to r_k, e.g. a scalar or
-    // pseudo-scalar problem where the Jacobian of f is a multiple of the identity
+    // Effective relaxation factor: projection of the update on the standard fixed-point direction
+    // r_k. It equals the relaxation factor w_k whenever the update is parallel to r_k, e.g. a
+    // scalar or pseudo-scalar problem where the Jacobian of f is a multiple of the identity
     Real update_dot_r = 0, r_dot_r = 0;
     for (const auto i : index_range(_dofs))
     {
@@ -278,8 +298,7 @@ MultiSystemSecantTransformation::execute()
     }
     std::vector<Real> sums = {update_dot_r, r_dot_r};
     _communicator.sum(sums);
-    _console << name() << ": iteration " << _num_its << ", " << coefficients.str()
-             << ", w_eff = "
+    _console << name() << ": iteration " << _num_its << ", " << coefficients.str() << ", w_eff = "
              << (sums[1] > 0 ? std::to_string(sums[0] / sums[1]) : std::string("n/a")) << std::endl;
   }
 

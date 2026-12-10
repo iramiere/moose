@@ -19,14 +19,23 @@
       prereq = 'tests/single_system'
       detail = 'using the multi-system fixed point solve approach with a custom convergence criteria,'
     []
+    [multi_system_relaxation]
+      type = Exodiff
+      input = multi_system_relaxation.i
+      # The converged solution is the same as the single-system solution.
+      cli_args = 'Outputs/file_base=single_system'
+      exodiff = 'single_system.e'
+      prereq = 'tests/multi_system'
+      detail = 'using the multi-system fixed point solve approach with a static relaxation of selected variables starting from a given iteration,'
+    []
     [multi_system_aitken]
       type = Exodiff
       input = multi_system_secant.i
       # The converged solution is the same as the single-system solution.
       cli_args = 'Outputs/file_base=single_system'
       exodiff = 'single_system.e'
-      prereq = 'tests/multi_system'
-      detail = 'using the multi-system fixed point solve approach with Aitken dynamic relaxation of selected variables, and'
+      prereq = 'tests/multi_system_relaxation'
+      detail = 'using the multi-system fixed point solve approach with a dynamic relaxation of selected variables inspired by the Aitken method, and'
     []
     [multi_system_secant]
       type = Exodiff

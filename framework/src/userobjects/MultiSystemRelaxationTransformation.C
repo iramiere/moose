@@ -32,7 +32,7 @@ MultiSystemRelaxationTransformation::validParams()
       "start_iteration",
       0,
       "Index of the first multi-system fixed point iteration (counted from 0 in each time step) "
-      "at which the relaxation is applied. Earlier iterations are plain Picard updates.");
+      "at which the relaxation is applied. Earlier iterations are standard fixed-point updates.");
 
   // The relaxation is applied right after the solve of the system holding the variables, and the
   // iteration count is reset at the end of the loop
@@ -106,7 +106,7 @@ MultiSystemRelaxationTransformation::execute()
   if (_fe_problem.justSolvedSolverSys() != _sys.number())
     return;
 
-  // Plain Picard update, f(x_k) is kept as is, until the start iteration is reached
+  // Standard fixed-point update, f(x_k) is kept as is, until the start iteration is reached
   if (_num_its++ < _start_iteration)
     return;
 

@@ -44,10 +44,12 @@ protected:
   SystemBase & _sys;
   /// Names of the transformed variables
   const std::vector<VariableName> & _var_names;
-  /// Relaxation factor w_0 of the first iteration of per_dof and aitken (no secant information yet)
+  /// Static relaxation factor w_0 of per_dof and aitken before the start iteration
   const Real _initial_relaxation_factor;
   /// Mixing parameter beta of the Anderson acceleration, applied at every iteration
   const Real _anderson_mixing;
+  /// Index of the first multi-system fixed point iteration at which the secant update is applied
+  const unsigned int _start_iteration;
   /// Whether to print the coefficients of the update at each iteration
   const bool _verbose;
 
